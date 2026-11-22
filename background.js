@@ -5,14 +5,15 @@ chrome.sidePanel
   ?.setPanelBehavior({ openPanelOnActionClick: true })
   .catch((err) => console.log('Panel behavior notice:', err));
 
-// Auto-migrate any deprecated model references (2.5, 2.0, 1.5) to gemini-3.8-flash
+// Auto-migrate any invalid, non-existent, or deprecated model references (pro, 2.5, 2.0, 1.5) to gemini-3.8-flash
 function migrateDeprecatedModels() {
   chrome.storage.local.get(['geminiModel', 'workingGeminiModel'], (data) => {
     const updates = {};
-    if (!data.geminiModel || data.geminiModel.includes('2.5') || data.geminiModel.includes('2.0') || data.geminiModel.includes('1.5') || data.geminiModel === 'auto') {
+    const isInvalidModel = (m) => !m || m === 'auto' || m.includes('pro') || m.includes('2.5') || m.includes('2.0') || m.includes('1.5');
+    if (isInvalidModel(data.geminiModel)) {
       updates.geminiModel = 'gemini-3.8-flash';
     }
-    if (!data.workingGeminiModel || data.workingGeminiModel.includes('2.5') || data.workingGeminiModel.includes('2.0') || data.workingGeminiModel.includes('1.5')) {
+    if (isInvalidModel(data.workingGeminiModel)) {
       updates.workingGeminiModel = 'gemini-3.8-flash';
     }
     if (Object.keys(updates).length > 0) {
@@ -462,18 +463,17 @@ const MONOCLE_SYSTEM_TEXT = MONOCLE_SYSTEM_INSTRUCTION.parts[0].text;
 function normalizeGeminiModelName(name) {
   if (!name || name === 'auto') return 'gemini-3.8-flash';
   let cleaned = name.trim().toLowerCase().replace(/^models\//, '');
-  if (cleaned.includes('3.8') && cleaned.includes('pro')) return 'gemini-3.8-pro';
   if (cleaned.includes('3.8') && cleaned.includes('flash')) return 'gemini-3.8-flash';
   if (cleaned.includes('3') && cleaned.includes('flash')) return 'gemini-3-flash';
-  // Fully intercept and upgrade all deprecated 2.5, 2.0, 1.5 models to gemini-3.8-flash
-  if (cleaned.includes('2.5') || cleaned.includes('2.0') || cleaned.includes('1.5')) {
+  // Fully intercept and upgrade all non-existent pro variants and deprecated models to gemini-3.8-flash
+  if (cleaned.includes('pro') || cleaned.includes('2.5') || cleaned.includes('2.0') || cleaned.includes('1.5')) {
     return 'gemini-3.8-flash';
   }
   cleaned = cleaned.replace(/\s+/g, '-');
   return cleaned || 'gemini-3.8-flash';
 }
 
-// Helper: Extract recommended replacement model from Google deprecation error string
+// Helper: Extract recommended replacement model from Google error string
 function extractRecommendedModel(errMessage) {
   if (!errMessage) return null;
   const match = errMessage.match(/use models\/([a-zA-Z0-9._-]+)/i) ||
@@ -481,21 +481,25 @@ function extractRecommendedModel(errMessage) {
   if (match && match[1]) {
     return normalizeGeminiModelName(match[1]);
   }
+  // If the model is not found or unsupported for generateContent, auto-heal to gemini-3.8-flash
+  const msg = errMessage.toLowerCase();
+  if (msg.includes('not found') || msg.includes('not supported for generatecontent')) {
+    return 'gemini-3.8-flash';
+  }
   return null;
 }
 
-// Default prioritized candidate list for Google Gemini in 2026 (strictly active models)
+// Default prioritized candidate list for Google Gemini in 2026 (strictly verified active models)
 const DEFAULT_GEMINI_CANDIDATES = [
   'gemini-3.8-flash',
-  'gemini-3-flash',
-  'gemini-3.8-pro'
+  'gemini-3-flash'
 ];
 
 // Helper: Classify fatal Google API errors (so we don't waste time retrying)
 function checkFatalGeminiError(status, errMessage) {
   const msg = (errMessage || '').toLowerCase();
-  // If Google says model is deprecated and recommends an upgrade, don't abort fatal: let self-healing upgrade it!
-  if (msg.includes('no longer available') || msg.includes('update your code to use') || msg.includes('not available')) {
+  // If Google says model is deprecated, not found or unsupported, don't abort fatal: let self-healing upgrade it!
+  if (msg.includes('no longer available') || msg.includes('update your code to use') || msg.includes('not available') || msg.includes('not found') || msg.includes('not supported for generatecontent')) {
     return;
   }
   if (status === 400 && (msg.includes('api_key_invalid') || msg.includes('key not valid') || msg.includes('api key'))) {
@@ -558,8 +562,7 @@ async function streamGeminiContents(apiKey, contentsPayload, preferredModel, onC
       res = await fetch(url, {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': cleanKey
+          'Content-Type': 'application/json'
         },
         body: JSON.stringify(requestBody),
         signal: streamController.signal
@@ -681,7 +684,6 @@ async function streamGeminiContents(apiKey, contentsPayload, preferredModel, onC
       contents: contentsPayload,
       systemInstruction: MONOCLE_SYSTEM_INSTRUCTION,
       generationConfig: {
-        temperature: 0.25,
         maxOutputTokens: 4096
       }
     };
@@ -871,7 +873,7 @@ async function streamGeminiContents(apiKey, contentsPayload, preferredModel, onC
   // Non-streaming fallback: if SSE streaming dropped or failed, try standard generateContent
   if (fallbackPromptText && !signal?.aborted) {
     try {
-      const nonStreamRes = await callGeminiApi(cleanKey, fallbackPromptText, preferredModel);
+      const nonStreamRes = await callGeminiApi(cleanKey, fallbackPromptText, normPref);
       if (nonStreamRes) {
         onChunk(nonStreamRes);
         return true;
@@ -932,8 +934,7 @@ async function handleGeminiVision(prompt, base64Image) {
       const res = await fetch(interactionsUrl, {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': cleanKey
+          'Content-Type': 'application/json'
         },
         body: JSON.stringify(interactionsBody),
         signal: ctrl.signal
@@ -993,7 +994,6 @@ async function handleGeminiVision(prompt, base64Image) {
           }
         ],
         generationConfig: {
-          temperature: 0.2,
           maxOutputTokens: 2048
         }
       };
@@ -1057,11 +1057,9 @@ async function testGeminiKey(apiKey) {
   function rankModel(name) {
     const l = name.toLowerCase();
     if (l.includes('3.8-flash')) return 100;
-    if (l.includes('3.8-pro')) return 95;
     if (l.includes('3-flash')) return 90;
     if (l.includes('3')) return 85;
     if (l.includes('flash')) return 60;
-    if (l.includes('pro')) return 50;
     return 10;
   }
 
@@ -1082,16 +1080,13 @@ async function testGeminiKey(apiKey) {
           .filter(m => m.supportedGenerationMethods && m.supportedGenerationMethods.includes('generateContent'))
           .map(m => m.name.replace(/^models\//, ''))
           .filter(name => !name.includes('embedding') && !name.includes('aqa') && !name.includes('imagen'))
-          .filter(name => !name.includes('2.5') && !name.includes('2.0') && !name.includes('1.5'));
+          .filter(name => !name.includes('2.5') && !name.includes('2.0') && !name.includes('1.5') && !name.includes('pro'));
 
         if (!genModels.includes('gemini-3.8-flash')) {
           genModels.unshift('gemini-3.8-flash');
         }
         if (!genModels.includes('gemini-3-flash')) {
           genModels.push('gemini-3-flash');
-        }
-        if (!genModels.includes('gemini-3.8-pro')) {
-          genModels.push('gemini-3.8-pro');
         }
 
         genModels.sort((a, b) => rankModel(b) - rankModel(a));
@@ -1165,8 +1160,7 @@ async function callGeminiApi(apiKey, fullPrompt, preferredModel) {
       res = await fetch(url, {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': cleanKey
+          'Content-Type': 'application/json'
         },
         body: JSON.stringify(requestBody),
         signal: ctrl.signal
@@ -1221,7 +1215,6 @@ async function callGeminiApi(apiKey, fullPrompt, preferredModel) {
       contents: [{ parts: [{ text: fullPrompt }] }],
       systemInstruction: MONOCLE_SYSTEM_INSTRUCTION,
       generationConfig: {
-        temperature: 0.25,
         maxOutputTokens: 4096
       }
     };

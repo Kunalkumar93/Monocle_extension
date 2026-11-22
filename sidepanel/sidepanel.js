@@ -105,13 +105,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   let activeEngine = 'fast-ai';
   let currentContextText = '';
 
-  // 1. Auto-migrate deprecated models (2.5, 2.0, 1.5) to gemini-3.8-flash
+  // 1. Auto-migrate deprecated or invalid models (pro, 2.5, 2.0, 1.5) to gemini-3.8-flash
   const modelCheck = await chrome.storage.local.get(['geminiModel', 'workingGeminiModel']);
   const modelUpdates = {};
-  if (!modelCheck.geminiModel || modelCheck.geminiModel.includes('2.5') || modelCheck.geminiModel.includes('2.0') || modelCheck.geminiModel.includes('1.5') || modelCheck.geminiModel === 'auto') {
+  const isInvalidModel = (m) => !m || m === 'auto' || m.includes('pro') || m.includes('2.5') || m.includes('2.0') || m.includes('1.5');
+  if (isInvalidModel(modelCheck.geminiModel)) {
     modelUpdates.geminiModel = 'gemini-3.8-flash';
   }
-  if (!modelCheck.workingGeminiModel || modelCheck.workingGeminiModel.includes('2.5') || modelCheck.workingGeminiModel.includes('2.0') || modelCheck.workingGeminiModel.includes('1.5')) {
+  if (isInvalidModel(modelCheck.workingGeminiModel)) {
     modelUpdates.workingGeminiModel = 'gemini-3.8-flash';
   }
   if (Object.keys(modelUpdates).length > 0) {
@@ -134,11 +135,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   function normalizeGeminiModelName(name) {
     if (!name || name === 'auto') return 'gemini-3.8-flash';
     let cleaned = name.trim().toLowerCase().replace(/^models\//, '');
-    if (cleaned.includes('3.8') && cleaned.includes('pro')) return 'gemini-3.8-pro';
     if (cleaned.includes('3.8') && cleaned.includes('flash')) return 'gemini-3.8-flash';
     if (cleaned.includes('3') && cleaned.includes('flash')) return 'gemini-3-flash';
-    // Map older deprecated models directly to gemini-3.8-flash
-    if (cleaned.includes('2.5') || cleaned.includes('2.0') || cleaned.includes('1.5')) {
+    // Map non-existent 'pro' variants and older deprecated models directly to gemini-3.8-flash
+    if (cleaned.includes('pro') || cleaned.includes('2.5') || cleaned.includes('2.0') || cleaned.includes('1.5')) {
       return 'gemini-3.8-flash';
     }
     cleaned = cleaned.replace(/\s+/g, '-');
@@ -157,7 +157,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         break;
       }
     }
-    if (!matched && !norm.includes('2.5') && !norm.includes('2.0') && !norm.includes('1.5')) {
+    if (!matched && !norm.includes('2.5') && !norm.includes('2.0') && !norm.includes('1.5') && !norm.includes('pro')) {
       const opt = document.createElement('option');
       opt.value = norm;
       opt.textContent = `⚡ ${norm}`;
@@ -1249,16 +1249,15 @@ document.addEventListener('DOMContentLoaded', async () => {
         geminiKeyStatus.style.color = '#34d399';
         geminiKeyStatus.textContent = `✅ Connected! Found ${res.models.length} active models on ${res.version}.`;
 
-        // Repopulate select dropdown with user's verified models (excluding retired models)
+        // Repopulate select dropdown with user's verified models (excluding retired/invalid models)
         selectGeminiModel.innerHTML = `
           <option value="gemini-3.8-flash">⚡ Gemini 3.8 Flash (Recommended)</option>
           <option value="gemini-3-flash">🚀 Gemini 3 Flash</option>
-          <option value="gemini-3.8-pro">🧠 Gemini 3.8 Pro</option>
           <option value="auto">✨ Auto-detect Best Available</option>
         `;
 
         res.models
-          .filter(m => !m.includes('2.5') && !m.includes('2.0') && !m.includes('1.5'))
+          .filter(m => !m.includes('2.5') && !m.includes('2.0') && !m.includes('1.5') && !m.includes('pro'))
           .forEach(m => {
             const clean = normalizeGeminiModelName(m);
             const exists = Array.from(selectGeminiModel.options).some(o => o.value === clean);
