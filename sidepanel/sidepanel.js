@@ -78,11 +78,19 @@ document.addEventListener('DOMContentLoaded', async () => {
   const inputCustomUrl = document.getElementById('input-custom-url');
   const selectDefaultEngine = document.getElementById('select-default-engine');
   const selectGeminiModel = document.getElementById('select-gemini-model');
+  const selectThinkingLevel = document.getElementById('select-thinking-level');
   const selectTargetLanguage = document.getElementById('select-target-language');
   const btnToggleKey = document.getElementById('btn-toggle-key-visibility');
   const btnTestKey = document.getElementById('btn-test-key');
   const geminiKeyStatus = document.getElementById('gemini-key-status');
   const sideToast = document.getElementById('side-toast');
+
+  // In-Panel PDF Cropper Elements
+  const pdfCropModal = document.getElementById('pdf-crop-modal');
+  const pdfCropCanvasWrap = document.getElementById('pdf-crop-canvas-wrap');
+  const pdfCropSourceImg = document.getElementById('pdf-crop-source-img');
+  const pdfCropRect = document.getElementById('pdf-crop-rect');
+  const btnClosePdfCrop = document.getElementById('btn-close-pdf-crop');
 
   // App URLs configuration
   const APP_URLS = {
@@ -104,16 +112,41 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   let activeEngine = 'fast-ai';
   let currentContextText = '';
+  let chatHistory = [];
+  let activeStreamPort = null;
+  let isStreaming = false;
+  let lastRequestArgs = null;
+  let lastHandledActionId = null;
 
-  // 1. Auto-migrate deprecated or invalid models (pro, 2.5, 2.0, 1.5) to gemini-3.8-flash
+  const RETIRED_OR_INVALID_MODELS = new Set([
+    'gemini-3-flash',
+    'gemini-3.8-pro',
+    'gemini-1.5-flash',
+    'gemini-1.5-pro',
+    'gemini-1.0-pro',
+    'gemini-pro',
+    'gemini-2.0-flash',
+    'gemini-2.0-flash-exp',
+    'gemini-2.5-flash',
+    'gemini-2.5-pro'
+  ]);
+
+  function normalizeGeminiModelName(name) {
+    if (!name) return 'auto';
+    const cleaned = name.trim().toLowerCase().replace(/^models\//, '').replace(/\s+/g, '-');
+    if (cleaned === 'auto' || cleaned === 'auto-detect') return 'auto';
+    if (RETIRED_OR_INVALID_MODELS.has(cleaned)) return 'auto';
+    return cleaned;
+  }
+
+  // 1. Cleanly migrate only broken/retired model aliases (preserve 'auto' and active model IDs)
   const modelCheck = await chrome.storage.local.get(['geminiModel', 'workingGeminiModel']);
   const modelUpdates = {};
-  const isInvalidModel = (m) => !m || m === 'auto' || m.includes('pro') || m.includes('2.5') || m.includes('2.0') || m.includes('1.5');
-  if (isInvalidModel(modelCheck.geminiModel)) {
-    modelUpdates.geminiModel = 'gemini-3.8-flash';
+  if (!modelCheck.geminiModel || RETIRED_OR_INVALID_MODELS.has(modelCheck.geminiModel.trim().toLowerCase().replace(/^models\//, ''))) {
+    modelUpdates.geminiModel = 'auto';
   }
-  if (isInvalidModel(modelCheck.workingGeminiModel)) {
-    modelUpdates.workingGeminiModel = 'gemini-3.8-flash';
+  if (modelCheck.workingGeminiModel && RETIRED_OR_INVALID_MODELS.has(modelCheck.workingGeminiModel.trim().toLowerCase().replace(/^models\//, ''))) {
+    modelUpdates.workingGeminiModel = '';
   }
   if (Object.keys(modelUpdates).length > 0) {
     await chrome.storage.local.set(modelUpdates);
@@ -123,48 +156,68 @@ document.addEventListener('DOMContentLoaded', async () => {
   const storage = await chrome.storage.local.get([
     'geminiApiKey',
     'geminiModel',
+    'thinkingLevel',
+    'discoveredModelsCache',
     'geminiWebUrl',
     'customEndpoint',
     'defaultEngine',
     'lastEngine',
     'currentContext',
     'lastSnipPayload',
+    'pendingPdfCrop',
     'targetLanguage'
   ]);
 
-  function normalizeGeminiModelName(name) {
-    if (!name || name === 'auto') return 'gemini-3.8-flash';
-    let cleaned = name.trim().toLowerCase().replace(/^models\//, '');
-    if (cleaned.includes('3.8') && cleaned.includes('flash')) return 'gemini-3.8-flash';
-    if (cleaned.includes('3') && cleaned.includes('flash')) return 'gemini-3-flash';
-    // Map non-existent 'pro' variants and older deprecated models directly to gemini-3.8-flash
-    if (cleaned.includes('pro') || cleaned.includes('2.5') || cleaned.includes('2.0') || cleaned.includes('1.5')) {
-      return 'gemini-3.8-flash';
-    }
-    cleaned = cleaned.replace(/\s+/g, '-');
-    return cleaned || 'gemini-3.8-flash';
-  }
-
   if (storage.geminiApiKey) inputGeminiKey.value = storage.geminiApiKey;
-  if (selectGeminiModel) {
-    const rawStored = storage.geminiModel || 'gemini-3.8-flash';
-    const norm = normalizeGeminiModelName(rawStored);
+  if (selectThinkingLevel) selectThinkingLevel.value = storage.thinkingLevel || 'LOW';
+
+  function populateModelOptions(modelsList, selectedValue) {
+    if (!selectGeminiModel) return;
+    const baseOptions = [
+      { value: 'auto', label: '✨ Auto-detect Best Available (Recommended)' },
+      { value: 'gemini-3.8-flash', label: '⚡ Gemini 3.8 Flash' },
+      { value: 'gemini-4-hydrogen', label: '🧪 Gemini 4 Hydrogen' },
+      { value: 'gemini-3.5-flash-lite', label: '🚀 Gemini 3.5 Flash-Lite (Ultra Fast)' }
+    ];
+    selectGeminiModel.innerHTML = '';
+    for (const item of baseOptions) {
+      const opt = document.createElement('option');
+      opt.value = item.value;
+      opt.textContent = item.label;
+      selectGeminiModel.appendChild(opt);
+    }
+    if (Array.isArray(modelsList)) {
+      modelsList.forEach((m) => {
+        const clean = normalizeGeminiModelName(m);
+        if (!clean || clean === 'auto') return;
+        const exists = Array.from(selectGeminiModel.options).some((o) => o.value === clean);
+        if (!exists) {
+          const opt = document.createElement('option');
+          opt.value = clean;
+          opt.textContent = clean;
+          selectGeminiModel.appendChild(opt);
+        }
+      });
+    }
+    const targetVal = normalizeGeminiModelName(selectedValue || 'auto');
     let matched = false;
     for (const opt of selectGeminiModel.options) {
-      if (opt.value === norm) {
+      if (opt.value === targetVal) {
         opt.selected = true;
         matched = true;
         break;
       }
     }
-    if (!matched && !norm.includes('2.5') && !norm.includes('2.0') && !norm.includes('1.5') && !norm.includes('pro')) {
+    if (!matched && targetVal && targetVal !== 'auto') {
       const opt = document.createElement('option');
-      opt.value = norm;
-      opt.textContent = `⚡ ${norm}`;
+      opt.value = targetVal;
+      opt.textContent = `⚡ ${targetVal}`;
       opt.selected = true;
       selectGeminiModel.appendChild(opt);
     }
   }
+
+  populateModelOptions(storage.discoveredModelsCache?.models, storage.geminiModel || 'auto');
   if (storage.targetLanguage && selectTargetLanguage) selectTargetLanguage.value = storage.targetLanguage;
   if (storage.geminiWebUrl) APP_URLS.gemini = storage.geminiWebUrl;
   if (storage.customEndpoint) {
@@ -177,25 +230,29 @@ document.addEventListener('DOMContentLoaded', async () => {
   const initialEngine = storage.lastEngine || storage.defaultEngine || 'fast-ai';
   switchEngine(initialEngine);
 
-  // Check if context text is available or pending action
-  if (storage.currentContext && storage.currentContext.text) {
-    updateContextDisplay(storage.currentContext.text);
+  // Check if context text or pending action is available
+  if (storage.currentContext) {
+    if (storage.currentContext.text) {
+      updateContextDisplay(storage.currentContext.text);
+    }
 
     if (storage.currentContext.pendingAction) {
       const action = storage.currentContext.pendingAction;
+      lastHandledActionId = storage.currentContext.actionId || null;
       chrome.storage.local.set({
         currentContext: { ...storage.currentContext, pendingAction: null }
       });
 
-      if (action === 'EXPLAIN') {
+      if (action === 'OPEN_SETTINGS') {
+        settingsModal.classList.add('active');
+      } else if (action === 'EXPLAIN' && storage.currentContext.text) {
         switchEngine('fast-ai');
         const prompt = `Please provide a crystal-clear, structured explanation of the following excerpt.\n\nStructure your answer as:\n### 💡 Plain-English Summary\n1 to 2 clear, accessible sentences anyone can understand.\n\n### 🔍 Key Concepts & Takeaways\n• 2 to 3 bullet points breaking down what it means and how it works.\n\nExcerpt:\n"""\n${storage.currentContext.text}\n"""`;
-        sendMessage(prompt, false, `⚡ Quick Explanation of selected excerpt`);
-      } else if (action === 'TRANSLATE') {
+        sendMessage(prompt, false, `⚡ Quick Explanation of selected excerpt`, false, null, false, '');
+      } else if (action === 'TRANSLATE' && storage.currentContext.text) {
         switchEngine('fast-ai');
         const targetLang = selectTargetLanguage ? selectTargetLanguage.value : 'English';
-        const prompt = `Please provide a high-precision translation of the following excerpt into ${targetLang}.\n\nStructure your response cleanly as:\n### 🌐 Translation (${targetLang})\n[Provide the fluent, natural translation here]\n\n### 🔍 Key Vocabulary & Nuance Notes\n• 2 to 3 notable terms or nuances explained in ${targetLang}.\n\nExcerpt:\n"""\n${storage.currentContext.text}\n"""`;
-        sendMessage(prompt, false, `🌐 Translation to ${targetLang}`, false, null, true);
+        sendMessage('', false, `🌐 Translation to ${targetLang}`, false, null, true);
       } else if (action === 'CUSTOM_PROMPT') {
         if (activeEngine === 'fast-ai') {
           if (chatInput) {
@@ -215,8 +272,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  // Check if there is a fresh unhandled snip payload (< 2 minutes old)
-  if (storage.lastSnipPayload && storage.lastSnipPayload.dataUrl) {
+  // Check if there is a fresh unhandled snip or PDF crop request (< 2 minutes old)
+  if (storage.pendingPdfCrop && storage.pendingPdfCrop.dataUrl) {
+    const cropAge = Date.now() - (storage.pendingPdfCrop.timestamp || 0);
+    chrome.storage.local.remove('pendingPdfCrop');
+    if (cropAge < 120000) {
+      openPdfCropModal(storage.pendingPdfCrop);
+    }
+  } else if (storage.lastSnipPayload && storage.lastSnipPayload.dataUrl) {
     const age = Date.now() - (storage.lastSnipPayload.timestamp || 0);
     if (age < 120000) {
       handleNewSnipPayload(storage.lastSnipPayload);
@@ -266,10 +329,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // 3. Context Bar Handling
-  function updateContextDisplay(text) {
+  function updateContextDisplay(text, customDisplayLabel = null) {
     currentContextText = text ? text.trim() : '';
     if (currentContextText) {
-      contextSnippet.textContent = `"${currentContextText.slice(0, 180)}${currentContextText.length > 180 ? '...' : ''}"`;
+      contextSnippet.textContent = customDisplayLabel || `"${currentContextText.slice(0, 180)}${currentContextText.length > 180 ? '...' : ''}"`;
       contextSnippet.style.color = '#e0e7ff';
       contextSnippet.style.borderLeftColor = '#6366f1';
       contextBar.classList.add('has-selection');
@@ -531,7 +594,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         // Direct script fallback if content script hasn't reported
-        if (tab.url && !tab.url.startsWith('chrome://') && !tab.url.startsWith('edge://')) {
+        const isInjectableUrl = tab.url && (tab.url.startsWith('http://') || tab.url.startsWith('https://') || tab.url.startsWith('file://'));
+        if (isInjectableUrl) {
           chrome.scripting.executeScript({
             target: { tabId: tab.id },
             func: () => window.getSelection() ? window.getSelection().toString().trim() : ''
@@ -552,12 +616,13 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         // Fallback for page content extraction
-        if (tab.url && !tab.url.startsWith('chrome://') && !tab.url.startsWith('edge://')) {
+        const isInjectableUrl = tab.url && (tab.url.startsWith('http://') || tab.url.startsWith('https://') || tab.url.startsWith('file://'));
+        if (isInjectableUrl) {
           chrome.scripting.executeScript({
             target: { tabId: tab.id },
             func: () => {
               const article = document.querySelector('article') || document.querySelector('main') || document.body;
-              const text = (article.innerText || '').replace(/\s+/g, ' ').trim();
+              const text = (article?.innerText || '').replace(/\s+/g, ' ').trim();
               const words = text ? text.split(/\s+/).filter(Boolean) : [];
               return {
                 title: document.title || 'Current Webpage',
@@ -618,7 +683,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const prompt = `Please provide a 30-Second Executive Summary of this article ("${currentPageData.title}").\n\nStructure your response as:\n### ⚡ 30-Second TL;DR\n2 to 3 concise, high-impact sentences capturing the core thesis.\n\n### 🎯 Key Takeaways\n• 3 to 4 crisp bullet points highlighting the most crucial conclusions.\n\nArticle Text:\n"""\n${currentPageData.text}\n"""`;
 
     if (activeEngine === 'fast-ai') {
-      sendMessage(prompt, true, `⚡ Executive 30s TL;DR of: "${currentPageData.title}"`);
+      sendMessage(prompt, true, `⚡ Executive 30s TL;DR of: "${currentPageData.title}"`, false, null, false, '');
     } else {
       navigator.clipboard.writeText(prompt).then(() => {
         showToast('30s TL;DR prompt copied! Press Ctrl+V in the chat.');
@@ -652,7 +717,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const prompt = `Please provide an Executive Summary and Key Takeaways of this article ("${currentPageData.title}") translated into ${targetLang}.\n\nStructure your response cleanly as:\n### 🌐 30-Second TL;DR (${targetLang})\n2 to 3 concise, high-impact sentences capturing the core thesis.\n\n### 🎯 Key Takeaways (${targetLang})\n• 3 to 4 crisp bullet points highlighting the conclusions.\n\n### 🔍 Key Terminology & Nuance Notes\n• 2 to 3 notable technical concepts or terms explained in ${targetLang}.\n\nArticle Text:\n"""\n${currentPageData.text}\n"""`;
 
       if (activeEngine === 'fast-ai') {
-        sendMessage(prompt, true, `🌐 Executive Summary in ${targetLang} of: "${currentPageData.title}"`);
+        sendMessage(prompt, true, `🌐 Executive Summary in ${targetLang} of: "${currentPageData.title}"`, false, null, false, '');
       } else {
         navigator.clipboard.writeText(prompt).then(() => {
           showToast(`Page translation prompt copied! Press Ctrl+V in ${ENGINE_NAMES[activeEngine]}.`);
@@ -685,7 +750,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const prompt = `Please provide a structured, in-depth outline of this article ("${currentPageData.title}") with sections, key arguments, and takeaways:\n\nArticle Text:\n"""\n${currentPageData.text}\n"""`;
 
     if (activeEngine === 'fast-ai') {
-      sendMessage(prompt, true, `📑 Outline & Key Points of: "${currentPageData.title}"`);
+      sendMessage(prompt, true, `📑 Outline & Key Points of: "${currentPageData.title}"`, false, null, false, '');
     } else {
       navigator.clipboard.writeText(prompt).then(() => {
         showToast('Outline prompt copied! Press Ctrl+V in the chat.');
@@ -693,7 +758,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  // Chat with Entire Webpage Mode
+  // Chat with Entire Webpage Mode (preserves full page text inside currentContextText!)
   btnChatPageMode.addEventListener('click', async () => {
     if (!currentPageData || !currentPageData.text) {
       await syncWithActiveTab();
@@ -714,8 +779,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
 
-    currentContextText = currentPageData.text;
-    updateContextDisplay(`[Whole Webpage Context] ${currentPageData.title} (~${currentPageData.wordCount} words)`);
+    const wc = currentPageData.wordCount || currentPageData.text.split(/\s+/).filter(Boolean).length;
+    updateContextDisplay(currentPageData.text, `📄 Whole Webpage: ${currentPageData.title} (~${wc} words)`);
     chatInput.placeholder = `Ask anything about this entire page...`;
     chatInput.focus();
     showToast('💬 Whole Page Chat mode activated!');
@@ -801,7 +866,14 @@ document.addEventListener('DOMContentLoaded', async () => {
       const formatted = `${promptPrefix}\n\n"${currentContextText}"`;
 
       if (activeEngine === 'fast-ai') {
-        sendMessage(formatted);
+        const snippetHtml = `
+          <div class="user-prompt-text">${escapeHtml(chip.textContent.trim())}</div>
+          <div class="user-context-quote">
+            <span class="context-quote-badge">📌 Selected Context</span>
+            <div class="context-quote-body">"${escapeHtml(currentContextText.slice(0, 140))}${currentContextText.length > 140 ? '...' : ''}"</div>
+          </div>
+        `;
+        sendMessage(promptPrefix, false, snippetHtml);
       } else {
         navigator.clipboard.writeText(formatted).then(() => {
           showToast('Prompt copied! Press Ctrl+V in the chat window.');
@@ -1051,8 +1123,137 @@ document.addEventListener('DOMContentLoaded', async () => {
       .replace(/'/g, '&#39;');
   }
 
+  // Interactive In-Panel PDF Cropper (Used when content script cannot overlay e.g. PDF viewer)
+  function openPdfCropModal(payload) {
+    if (!pdfCropModal || !pdfCropSourceImg || !pdfCropCanvasWrap || !payload?.dataUrl) return;
+    pdfCropSourceImg.src = payload.dataUrl;
+    if (pdfCropRect) pdfCropRect.style.display = 'none';
+    pdfCropModal.style.display = 'flex';
+  }
+
+  function closePdfCropModal() {
+    if (pdfCropModal) pdfCropModal.style.display = 'none';
+    if (pdfCropRect) pdfCropRect.style.display = 'none';
+    if (pdfCropSourceImg) pdfCropSourceImg.src = '';
+  }
+
+  if (btnClosePdfCrop) {
+    btnClosePdfCrop.addEventListener('click', closePdfCropModal);
+  }
+
+  if (pdfCropCanvasWrap && pdfCropSourceImg && pdfCropRect) {
+    let cropDragging = false;
+    let cropStartX = 0;
+    let cropStartY = 0;
+
+    pdfCropCanvasWrap.addEventListener('mousedown', (e) => {
+      const wrapRect = pdfCropCanvasWrap.getBoundingClientRect();
+      cropDragging = true;
+      cropStartX = Math.max(0, Math.min(wrapRect.width, e.clientX - wrapRect.left));
+      cropStartY = Math.max(0, Math.min(wrapRect.height, e.clientY - wrapRect.top));
+      pdfCropRect.style.left = `${cropStartX}px`;
+      pdfCropRect.style.top = `${cropStartY}px`;
+      pdfCropRect.style.width = '0px';
+      pdfCropRect.style.height = '0px';
+      pdfCropRect.style.display = 'block';
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!cropDragging) return;
+      const wrapRect = pdfCropCanvasWrap.getBoundingClientRect();
+      const curX = Math.max(0, Math.min(wrapRect.width, e.clientX - wrapRect.left));
+      const curY = Math.max(0, Math.min(wrapRect.height, e.clientY - wrapRect.top));
+      pdfCropRect.style.left = `${Math.min(cropStartX, curX)}px`;
+      pdfCropRect.style.top = `${Math.min(cropStartY, curY)}px`;
+      pdfCropRect.style.width = `${Math.abs(curX - cropStartX)}px`;
+      pdfCropRect.style.height = `${Math.abs(curY - cropStartY)}px`;
+    });
+
+    window.addEventListener('mouseup', async (e) => {
+      if (!cropDragging) return;
+      cropDragging = false;
+
+      const wrapRect = pdfCropCanvasWrap.getBoundingClientRect();
+      const curX = Math.max(0, Math.min(wrapRect.width, e.clientX - wrapRect.left));
+      const curY = Math.max(0, Math.min(wrapRect.height, e.clientY - wrapRect.top));
+
+      const boxLeft = Math.min(cropStartX, curX);
+      const boxTop = Math.min(cropStartY, curY);
+      const boxW = Math.abs(curX - cropStartX);
+      const boxH = Math.abs(curY - cropStartY);
+
+      const sourceDataUrl = pdfCropSourceImg.src;
+      const imgRect = pdfCropSourceImg.getBoundingClientRect();
+      const natW = pdfCropSourceImg.naturalWidth;
+      const natH = pdfCropSourceImg.naturalHeight;
+
+      closePdfCropModal();
+      if (boxW < 15 || boxH < 15 || !natW || !natH) return;
+
+      // Compute exact rendered image bounds inside object-fit: contain box
+      const imgScale = Math.min(imgRect.width / natW, imgRect.height / natH);
+      const renderedW = natW * imgScale;
+      const renderedH = natH * imgScale;
+      const renderedLeft = (imgRect.left - wrapRect.left) + (imgRect.width - renderedW) / 2;
+      const renderedTop = (imgRect.top - wrapRect.top) + (imgRect.height - renderedH) / 2;
+
+      const relX = (boxLeft - renderedLeft) / renderedW;
+      const relY = (boxTop - renderedTop) / renderedH;
+      const relW = boxW / renderedW;
+      const relH = boxH / renderedH;
+
+      const sx = Math.max(0, Math.round(relX * natW));
+      const sy = Math.max(0, Math.round(relY * natH));
+      const sw = Math.min(natW - sx, Math.max(1, Math.round(relW * natW)));
+      const sh = Math.min(natH - sy, Math.max(1, Math.round(relH * natH)));
+
+      if (sw < 10 || sh < 10) return;
+
+      const img = new Image();
+      img.onload = async () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = sw;
+        canvas.height = sh;
+        canvas.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+        currentCroppedBase64 = canvas.toDataURL('image/png');
+        canvas.toBlob(async (blob) => {
+          currentCroppedBlob = blob;
+          if (snipPreviewImg) snipPreviewImg.src = currentCroppedBase64;
+          if (snipPreviewContainer) snipPreviewContainer.style.display = 'flex';
+          updateSnipActionBars();
+          if (currentCroppedBlob) await copyImageBlobToClipboard(currentCroppedBlob);
+          showToast(activeEngine === 'fast-ai' ? '📸 PDF snip captured!' : `📸 PDF snip copied! Press Ctrl+V in ${ENGINE_NAMES[activeEngine]}.`);
+        }, 'image/png');
+      };
+      img.src = sourceDataUrl;
+    });
+  }
+
   // 5. Native Fast AI Chat Logic
+  function setStreamingUiState(streaming) {
+    isStreaming = streaming;
+    if (!chatSendBtn) return;
+    const span = chatSendBtn.querySelector('span');
+    if (streaming) {
+      chatSendBtn.classList.add('stop-mode');
+      chatSendBtn.title = 'Stop generating';
+      if (span) span.textContent = '⏹';
+    } else {
+      chatSendBtn.classList.remove('stop-mode');
+      chatSendBtn.title = 'Send message';
+      if (span) span.textContent = '➤';
+    }
+  }
+
   function handleChatSubmit() {
+    if (isStreaming && activeStreamPort) {
+      try { activeStreamPort.disconnect(); } catch (e) {}
+      activeStreamPort = null;
+      setStreamingUiState(false);
+      showToast('Generation stopped.');
+      return;
+    }
+
     const text = chatInput.value.trim();
     if (!text) return;
     chatInput.value = '';
@@ -1060,7 +1261,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (currentCroppedBase64) {
       sendVisionRequest(text, text);
     } else if (currentContextText) {
-      // Custom prompt with selected content in first go!
       const userHtml = `
         <div class="user-prompt-text">${escapeHtml(text)}</div>
         <div class="user-context-quote" title="Referenced Selection">
@@ -1079,7 +1279,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   chatInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      handleChatSubmit();
+      if (!isStreaming) handleChatSubmit();
     }
   });
 
@@ -1098,21 +1298,69 @@ document.addEventListener('DOMContentLoaded', async () => {
     return msgEl;
   }
 
+  function renderBotErrorHtml(errMsg) {
+    return `
+      <p style="color: #f87171;">⚠️ ${escapeHtml(errMsg || 'Failed to get AI response.')}</p>
+      <div class="msg-footer-actions">
+        <button type="button" class="msg-mini-btn msg-mini-btn-primary msg-retry-btn">🔄 Retry</button>
+        <button type="button" class="msg-mini-btn msg-open-settings-btn">⚙️ Settings / Test Key</button>
+      </div>
+    `;
+  }
+
+  function finalizeBotAnswer(botContent, markdownText, userPromptForHistory, allowHistory) {
+    botContent.innerHTML = renderMarkdown(markdownText) + `
+      <div class="msg-footer-actions">
+        <button type="button" class="msg-mini-btn msg-copy-answer-btn">📋 Copy Answer</button>
+      </div>
+    `;
+    botContent.dataset.rawAnswer = markdownText || '';
+    chatMessages.scrollTop = chatMessages.scrollHeight;
+
+    if (allowHistory && markdownText && userPromptForHistory) {
+      chatHistory.push({ role: 'user', text: userPromptForHistory });
+      chatHistory.push({ role: 'model', text: markdownText });
+      if (chatHistory.length > 8) chatHistory = chatHistory.slice(-8);
+    }
+  }
+
   // Real-Time SSE Token Streaming Message Dispatcher
-  async function sendMessage(promptText, isPageSummary = false, displaySnippet = null, isVision = false, base64Image = null, isTranslation = false) {
+  async function sendMessage(
+    promptText,
+    isPageSummary = false,
+    displaySnippet = null,
+    isVision = false,
+    base64Image = null,
+    isTranslation = false,
+    overrideContextText = null
+  ) {
+    if (activeStreamPort) {
+      try { activeStreamPort.disconnect(); } catch (e) {}
+      activeStreamPort = null;
+    }
+
+    lastRequestArgs = { promptText, isPageSummary, displaySnippet, isVision, base64Image, isTranslation, overrideContextText };
+
     appendMessage('user', displaySnippet || (isPageSummary ? '⚡ Please generate an Executive 30-Second TL;DR of this page.' : promptText));
 
     const botMsg = appendMessage('bot', '<span class="omni-spinner"></span>Reading and analyzing...', true);
     const botContent = botMsg.querySelector('.msg-content');
 
     const targetLang = selectTargetLanguage ? selectTargetLanguage.value : 'English';
+    const contextToSend = overrideContextText !== null ? overrideContextText : currentContextText;
+    const historyToSend = !isVision && !isPageSummary ? chatHistory.slice(-8) : [];
+
+    setStreamingUiState(true);
 
     try {
       const port = chrome.runtime.connect({ name: 'monocle-stream' });
+      activeStreamPort = port;
       let accumulated = '';
       let receivedFirstChunk = false;
+      let streamSettled = false;
 
       port.onMessage.addListener((msg) => {
+        if (msg.type === 'PING') return; // Background MV3 keepalive heartbeat
         if (msg.type === 'CHUNK') {
           if (!receivedFirstChunk) {
             receivedFirstChunk = true;
@@ -1122,59 +1370,70 @@ document.addEventListener('DOMContentLoaded', async () => {
           botContent.innerHTML = renderMarkdown(accumulated) + '<span class="omni-cursor"></span>';
           chatMessages.scrollTop = chatMessages.scrollHeight;
         } else if (msg.type === 'DONE') {
-          botContent.innerHTML = renderMarkdown(accumulated);
-          chatMessages.scrollTop = chatMessages.scrollHeight;
+          streamSettled = true;
+          activeStreamPort = null;
+          setStreamingUiState(false);
+          finalizeBotAnswer(botContent, accumulated, promptText, !isVision && !isPageSummary);
           try { port.disconnect(); } catch (e) {}
         } else if (msg.type === 'ERROR') {
-          botContent.innerHTML = `
-            <p style="color: #f87171;">⚠️ ${msg.error || 'Failed to fetch response'}</p>
-            <p style="font-size: 11.5px; margin-top: 4px; color: #9ca3af;">
-              Check your free API key in <strong>⚙️ Settings</strong>.
-            </p>
-          `;
+          streamSettled = true;
+          activeStreamPort = null;
+          setStreamingUiState(false);
+          botContent.innerHTML = renderBotErrorHtml(msg.error);
           chatMessages.scrollTop = chatMessages.scrollHeight;
           try { port.disconnect(); } catch (e) {}
         }
       });
 
       port.onDisconnect.addListener(() => {
-        if (!receivedFirstChunk) {
-          // Automatic seamless non-streaming fallback
-          const msgType = isVision ? 'FETCH_GEMINI_VISION' : 'FETCH_GEMINI_EXPLANATION';
-          chrome.runtime.sendMessage({
+        if (activeStreamPort === port) activeStreamPort = null;
+        if (streamSettled) {
+          setStreamingUiState(false);
+          return;
+        }
+        if (receivedFirstChunk) {
+          // Partial stream interrupted mid-answer: show what we got cleanly
+          setStreamingUiState(false);
+          finalizeBotAnswer(botContent, accumulated, promptText, !isVision && !isPageSummary);
+          return;
+        }
+        // Only if user didn't click Stop, attempt seamless non-streaming fallback
+        if (!isStreaming) return;
+        const msgType = isVision ? 'FETCH_GEMINI_VISION' : 'FETCH_GEMINI_EXPLANATION';
+        chrome.runtime.sendMessage(
+          {
             type: msgType,
             prompt: promptText,
-            text: currentContextText,
-            base64Image: base64Image
-          }, (res) => {
+            text: contextToSend,
+            history: historyToSend,
+            base64Image
+          },
+          (res) => {
+            setStreamingUiState(false);
             if (res && res.success && res.text) {
-              botContent.innerHTML = renderMarkdown(res.text);
-              chatMessages.scrollTop = chatMessages.scrollHeight;
+              finalizeBotAnswer(botContent, res.text, promptText, !isVision && !isPageSummary);
             } else {
               const errMsg = (res && res.error) || (chrome.runtime.lastError && chrome.runtime.lastError.message) || 'Connection interrupted. Check settings or refresh.';
-              botContent.innerHTML = `
-                <p style="color: #f87171;">⚠️ ${errMsg}</p>
-                <p style="font-size: 11.5px; margin-top: 4px; color: #9ca3af;">
-                  Check your free API key in <strong>⚙️ Settings</strong>.
-                </p>
-              `;
+              botContent.innerHTML = renderBotErrorHtml(errMsg);
               chatMessages.scrollTop = chatMessages.scrollHeight;
             }
-          });
-        }
+          }
+        );
       });
 
       port.postMessage({
         type: 'START_STREAM',
         prompt: promptText,
-        text: currentContextText,
+        text: contextToSend,
+        history: historyToSend,
         isVision,
         base64Image,
         isTranslation,
         targetLanguage: targetLang
       });
     } catch (e) {
-      botContent.innerHTML = `<p style="color: #f87171;">⚠️ Error connecting stream: ${e.message}</p>`;
+      setStreamingUiState(false);
+      botContent.innerHTML = renderBotErrorHtml(`Error connecting stream: ${e.message}`);
     }
   }
 
@@ -1186,6 +1445,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   btnRefresh.addEventListener('click', () => {
     if (activeEngine === 'fast-ai') {
+      if (activeStreamPort) {
+        try { activeStreamPort.disconnect(); } catch (e) {}
+        activeStreamPort = null;
+      }
+      setStreamingUiState(false);
+      chatHistory = [];
       chatMessages.innerHTML = `
         <div class="message system-message">
           <div class="msg-avatar">🧐</div>
@@ -1219,7 +1484,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     inputGeminiKey.type = inputGeminiKey.type === 'password' ? 'text' : 'password';
   });
 
-  // Test Gemini Key & Auto-Discover Models
+  // Test Gemini Key, Verify Live Generation & Auto-Discover Models
   btnTestKey.addEventListener('click', () => {
     const key = inputGeminiKey.value.trim();
     if (!key) {
@@ -1233,7 +1498,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     btnTestKey.textContent = '...';
     geminiKeyStatus.style.display = 'block';
     geminiKeyStatus.style.color = '#a5b4fc';
-    geminiKeyStatus.textContent = 'Connecting to Google AI Studio...';
+    geminiKeyStatus.textContent = 'Testing key & running live probe...';
 
     chrome.runtime.sendMessage({ type: 'TEST_GEMINI_KEY', key }, (res) => {
       btnTestKey.disabled = false;
@@ -1247,27 +1512,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       if (res && res.success && res.models && res.models.length > 0) {
         geminiKeyStatus.style.color = '#34d399';
-        geminiKeyStatus.textContent = `✅ Connected! Found ${res.models.length} active models on ${res.version}.`;
+        const latencyLabel = res.latencyMs ? ` (${res.latencyMs}ms)` : '';
+        geminiKeyStatus.textContent = `✅ Verified! Active model: ${res.verifiedModel}${latencyLabel} • ${res.models.length} models unlocked.`;
 
-        // Repopulate select dropdown with user's verified models (excluding retired/invalid models)
-        selectGeminiModel.innerHTML = `
-          <option value="gemini-3.8-flash">⚡ Gemini 3.8 Flash (Recommended)</option>
-          <option value="gemini-3-flash">🚀 Gemini 3 Flash</option>
-          <option value="auto">✨ Auto-detect Best Available</option>
-        `;
-
-        res.models
-          .filter(m => !m.includes('2.5') && !m.includes('2.0') && !m.includes('1.5') && !m.includes('pro'))
-          .forEach(m => {
-            const clean = normalizeGeminiModelName(m);
-            const exists = Array.from(selectGeminiModel.options).some(o => o.value === clean);
-            if (!exists) {
-              const opt = document.createElement('option');
-              opt.value = clean;
-              opt.textContent = clean;
-              selectGeminiModel.appendChild(opt);
-            }
-          });
+        const currentVal = selectGeminiModel ? selectGeminiModel.value : 'auto';
+        populateModelOptions(res.models, currentVal || 'auto');
       } else {
         geminiKeyStatus.style.color = '#f87171';
         geminiKeyStatus.textContent = `⚠️ ${(res && res.error) || 'Could not verify API key.'}`;
@@ -1279,6 +1528,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const geminiApiKey = inputGeminiKey.value.trim();
     const rawModel = selectGeminiModel ? selectGeminiModel.value : 'auto';
     const geminiModel = normalizeGeminiModelName(rawModel);
+    const thinkingLevel = selectThinkingLevel ? selectThinkingLevel.value : 'LOW';
     const targetLanguage = selectTargetLanguage ? selectTargetLanguage.value : 'English';
     const customEndpoint = inputCustomUrl.value.trim();
     const defaultEngine = selectDefaultEngine.value;
@@ -1287,12 +1537,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       APP_URLS.custom = customEndpoint;
     }
 
-    // Clear old cached working model so the new setting takes effect immediately
     await chrome.storage.local.remove(['workingGeminiModel']);
 
     await chrome.storage.local.set({
       geminiApiKey,
       geminiModel,
+      thinkingLevel,
       targetLanguage,
       customEndpoint,
       defaultEngine
@@ -1312,10 +1562,18 @@ document.addEventListener('DOMContentLoaded', async () => {
   // 8. Listen for new context broadcasts from background/content
   chrome.runtime.onMessage.addListener((message) => {
     if (message.type === 'CONTEXT_UPDATED' && message.data) {
-      updateContextDisplay(message.data.text);
+      if (message.data.actionId && message.data.actionId === lastHandledActionId) return;
+      if (message.data.text) updateContextDisplay(message.data.text);
     }
     if (message.type === 'SELECTION_CHANGED' && message.text) {
       updateContextDisplay(message.text);
+    }
+    if (message.type === 'OPEN_SETTINGS') {
+      settingsModal.classList.add('active');
+    }
+    if (message.type === 'OPEN_PDF_CROP_MODAL' && message.payload) {
+      chrome.storage.local.remove('pendingPdfCrop');
+      openPdfCropModal(message.payload);
     }
     if (message.type === 'TRIGGER_PAGE_TLDR') {
       setTimeout(() => {
@@ -1326,14 +1584,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       updateContextDisplay(message.text);
       switchEngine('fast-ai');
       const prompt = `Please provide a crystal-clear, structured explanation of the following excerpt.\n\nStructure your answer as:\n### 💡 Plain-English Summary\n1 to 2 clear, accessible sentences anyone can understand.\n\n### 🔍 Key Concepts & Takeaways\n• 2 to 3 bullet points breaking down what it means and how it works.\n\nExcerpt:\n"""\n${message.text}\n"""`;
-      sendMessage(prompt, false, `⚡ Quick Explanation of selected excerpt`);
+      sendMessage(prompt, false, `⚡ Quick Explanation of selected excerpt`, false, null, false, '');
     }
     if (message.type === 'TRIGGER_TRANSLATE_IN_PANEL' && message.text) {
       updateContextDisplay(message.text);
       switchEngine('fast-ai');
       const targetLang = selectTargetLanguage ? selectTargetLanguage.value : 'English';
-      const prompt = `Please provide a high-precision translation of the following excerpt into ${targetLang}.\n\nStructure your response cleanly as:\n### 🌐 Translation (${targetLang})\n[Provide the fluent, natural translation here]\n\n### 🔍 Key Vocabulary & Nuance Notes\n• 2 to 3 notable terms or nuances explained in ${targetLang}.\n\nExcerpt:\n"""\n${message.text}\n"""`;
-      sendMessage(prompt, false, `🌐 Translation to ${targetLang}`, false, null, true);
+      sendMessage('', false, `🌐 Translation to ${targetLang}`, false, null, true);
     }
     if (message.type === 'FOCUS_CUSTOM_PROMPT') {
       if (message.text) updateContextDisplay(message.text);
@@ -1353,7 +1610,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  // Code Copy Button Handler (Delegated for CSP safety)
+  // Delegated Chat Message Actions (Copy Code, Copy Full Answer, Retry, Open Settings)
   chatMessages.addEventListener('click', (e) => {
     const copyBtn = e.target.closest('.monocle-code-copy-btn');
     if (copyBtn) {
@@ -1368,13 +1625,44 @@ document.addEventListener('DOMContentLoaded', async () => {
           copyBtn.style.color = '';
         }, 2000);
       });
+      return;
+    }
+
+    const copyAnswerBtn = e.target.closest('.msg-copy-answer-btn');
+    if (copyAnswerBtn) {
+      e.stopPropagation();
+      const msgContent = copyAnswerBtn.closest('.msg-content');
+      const raw = msgContent?.dataset?.rawAnswer || msgContent?.innerText || '';
+      navigator.clipboard.writeText(raw).then(() => {
+        copyAnswerBtn.textContent = '✓ Copied!';
+        setTimeout(() => { copyAnswerBtn.textContent = '📋 Copy Answer'; }, 1800);
+      });
+      return;
+    }
+
+    if (e.target.closest('.msg-open-settings-btn')) {
+      e.stopPropagation();
+      settingsModal.classList.add('active');
+      return;
+    }
+
+    if (e.target.closest('.msg-retry-btn')) {
+      e.stopPropagation();
+      if (lastRequestArgs) {
+        const a = lastRequestArgs;
+        sendMessage(a.promptText, a.isPageSummary, a.displaySnippet, a.isVision, a.base64Image, a.isTranslation, a.overrideContextText);
+      }
     }
   });
 
   // 9. Listen for local storage updates in real time
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && changes.currentContext) {
-      updateContextDisplay(changes.currentContext.newValue?.text || '');
+      const nextText = changes.currentContext.newValue?.text;
+      const oldText = changes.currentContext.oldValue?.text;
+      if (typeof nextText === 'string' && nextText !== oldText) {
+        updateContextDisplay(nextText);
+      }
     }
     if (area === 'local' && changes.lastSnipPayload) {
       if (changes.lastSnipPayload.newValue) {
@@ -1383,14 +1671,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  // Resilient Markdown & Code Block Formatter (Full formatting like official Gemini app)
+  // Resilient Markdown & Code Block Formatter
   function renderMarkdown(md) {
     if (!md) return '';
 
-    // 1. Extract fenced code blocks (handling open streaming blocks too)
     const codeBlocks = [];
     let text = md.replace(/```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)(?:```|$)/g, (match, lang, code) => {
-      const placeholder = `__CODE_BLOCK_${codeBlocks.length}__`;
+      const placeholder = `\u0000MONOCLECB${codeBlocks.length}\u0000`;
       codeBlocks.push({
         lang: (lang || 'code').trim().toLowerCase(),
         code: code
@@ -1398,21 +1685,23 @@ document.addEventListener('DOMContentLoaded', async () => {
       return placeholder;
     });
 
-    // 2. Escape prose text
     text = text
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;');
 
-    // 3. Headings, bold, italics, inline code, and lists
     text = text
       .replace(/^#### (.*$)/gim, '<h5 style="margin: 6px 0 3px 0; color: #cbd5e1; font-weight: 600;">$1</h5>')
       .replace(/^### (.*$)/gim, '<h4 style="margin: 8px 0 4px 0; color: #a5b4fc; font-weight: 700;">$1</h4>')
       .replace(/^## (.*$)/gim, '<h3 style="margin: 10px 0 6px 0; color: #c7d2fe; font-weight: 700;">$1</h3>')
+      .replace(/^# (.*$)/gim, '<h3 style="margin: 10px 0 6px 0; color: #e0e7ff; font-weight: 800;">$1</h3>')
+      .replace(/^&gt;\s?(.*$)/gim, '<blockquote>$1</blockquote>')
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
       .replace(/\*\*(.*?)\*\*/gim, '<strong>$1</strong>')
-      .replace(/\*(.*?)\*/gim, '<em>$1</em>')
-      .replace(/`([^`]+)`/gim, '<code class="monocle-inline-code">$1</code>')
-      .replace(/^\s*[-•*]\s+(.*$)/gim, '<li>$1</li>');
+      .replace(/(^|[^*])\*([^*\n]+)\*/gim, '$1<em>$2</em>')
+      .replace(/`([^`\n]+)`/gim, '<code class="monocle-inline-code">$1</code>')
+      .replace(/^\s*[-•*]\s+(.*$)/gim, '<li>$1</li>')
+      .replace(/^\s*\d+\.\s+(.*$)/gim, '<li>$1</li>');
 
     if (text.includes('<li>')) {
       text = text.replace(/((?:<li>.*<\/li>\s*)+)/gim, '<ul style="margin: 6px 0; padding-left: 20px;">$1</ul>');
@@ -1421,7 +1710,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     text = text.replace(/\n\n/g, '<p style="margin: 6px 0;"></p>');
     text = text.replace(/\n/g, '<br>');
 
-    // 4. Reinsert code blocks
     codeBlocks.forEach((cb, idx) => {
       const escapedCode = cb.code
         .replace(/&/g, '&amp;')
@@ -1438,7 +1726,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         </div>
       `.trim();
 
-      text = text.replace(`__CODE_BLOCK_${idx}__`, blockHtml);
+      text = text.replace(`\u0000MONOCLECB${idx}\u0000`, blockHtml);
     });
 
     return text;

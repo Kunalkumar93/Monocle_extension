@@ -21,6 +21,7 @@
   let activeStreamPort = null;
   let currentIsTranslation = false;
   let currentPromptPrefix = '';
+  let popoverHistory = [];
 
   // Trusted Types policy for YouTube & strict CSP compatibility
   let trustedPolicy = null;
@@ -369,6 +370,41 @@
         padding: 10px 14px;
         background: rgba(255, 255, 255, 0.04);
         border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        cursor: move;
+        user-select: none;
+      }
+      .omni-popover-error-actions {
+        display: flex;
+        gap: 6px;
+        margin-top: 10px;
+      }
+      .omni-mini-btn {
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        color: #e5e7eb;
+        padding: 4px 10px;
+        border-radius: 6px;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.15s ease;
+      }
+      .omni-mini-btn:hover {
+        background: rgba(99, 102, 241, 0.28);
+        border-color: #818cf8;
+        color: #ffffff;
+      }
+      .omni-popover-body blockquote {
+        border-left: 3px solid #6366f1;
+        background: rgba(99, 102, 241, 0.08);
+        padding: 4px 10px;
+        margin: 6px 0;
+        border-radius: 0 6px 6px 0;
+        color: #cbd5e1;
+      }
+      .omni-popover-body a {
+        color: #818cf8;
+        text-decoration: underline;
       }
       .omni-popover-header-left {
         display: flex;
@@ -869,23 +905,93 @@
       });
     }
 
-    // Code copy delegation inside shadowRoot (100% CSP and Trusted Types safe)
+    function safeCopyText(str) {
+      if (!str) return Promise.resolve(false);
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        return navigator.clipboard.writeText(str).then(() => true).catch(() => legacyCopy(str));
+      }
+      return Promise.resolve(legacyCopy(str));
+    }
+
+    function legacyCopy(str) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = str;
+        ta.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        return ok;
+      } catch (e) {
+        return false;
+      }
+    }
+
+    // Delegated clicks inside shadowRoot (Copy code, Retry, Open Settings)
     shadowRoot.addEventListener('click', (e) => {
       const copyBtn = e.target.closest('.monocle-code-copy-btn');
       if (copyBtn) {
         e.stopPropagation();
         const encoded = copyBtn.getAttribute('data-code');
         const code = encoded ? decodeURIComponent(encoded) : (copyBtn.closest('.monocle-code-block')?.querySelector('code')?.innerText || '');
-        navigator.clipboard.writeText(code).then(() => {
-          copyBtn.textContent = '✓ Copied!';
-          copyBtn.style.color = '#34d399';
-          setTimeout(() => {
-            copyBtn.textContent = '📋 Copy';
-            copyBtn.style.color = '';
-          }, 2000);
+        safeCopyText(code).then((ok) => {
+          if (ok) {
+            copyBtn.textContent = '✓ Copied!';
+            copyBtn.style.color = '#34d399';
+            setTimeout(() => {
+              copyBtn.textContent = '📋 Copy';
+              copyBtn.style.color = '';
+            }, 2000);
+          }
+        });
+        return;
+      }
+
+      if (e.target.closest('.omni-retry-btn')) {
+        e.stopPropagation();
+        if (currentSelectedText) {
+          executeStreamingAiQuery(currentPromptPrefix, currentIsTranslation);
+        }
+        return;
+      }
+
+      if (e.target.closest('.omni-open-settings-btn')) {
+        e.stopPropagation();
+        safeSendMessage({ type: 'OPEN_SIDE_PANEL_SETTINGS', text: currentSelectedText }, (res) => {
+          if (!res || !res.success) {
+            showToast('Click the Monocle icon in browser toolbar → ⚙️ Settings');
+          }
         });
       }
     });
+
+    // Make popover draggable by its header
+    const popoverHeaderEl = shadowRoot.querySelector('.omni-popover-header');
+    if (popoverHeaderEl) {
+      let draggingPopover = false;
+      let dragOffsetX = 0;
+      let dragOffsetY = 0;
+      popoverHeaderEl.addEventListener('mousedown', (e) => {
+        if (e.target.closest('button, select, option')) return;
+        draggingPopover = true;
+        const rect = popoverElement.getBoundingClientRect();
+        dragOffsetX = e.clientX - rect.left;
+        dragOffsetY = e.clientY - rect.top;
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      window.addEventListener('mousemove', (e) => {
+        if (!draggingPopover || !popoverElement) return;
+        const newLeft = Math.max(8, Math.min(window.innerWidth - popoverElement.offsetWidth - 8, e.clientX - dragOffsetX));
+        const newTop = Math.max(8, Math.min(window.innerHeight - 60, e.clientY - dragOffsetY));
+        popoverElement.style.left = `${Math.round(newLeft)}px`;
+        popoverElement.style.top = `${Math.round(newTop)}px`;
+      }, true);
+      window.addEventListener('mouseup', () => {
+        draggingPopover = false;
+      }, true);
+    }
 
     // Pill Translate Button
     shadowRoot.getElementById('omni-translate-btn').addEventListener('click', (e) => {
@@ -916,8 +1022,8 @@
     shadowRoot.getElementById('omni-popover-copy-btn').addEventListener('click', (e) => {
       e.stopPropagation();
       const content = shadowRoot.getElementById('omni-popover-content').innerText;
-      navigator.clipboard.writeText(content).then(() => {
-        showToast('Copied to clipboard!');
+      safeCopyText(content).then((ok) => {
+        if (ok) showToast('Copied to clipboard!');
       });
     });
 
@@ -934,6 +1040,7 @@
           }
         } catch (err) {}
         if (currentSelectedText) {
+          popoverHistory = [];
           executeStreamingAiQuery(currentPromptPrefix, currentIsTranslation);
         }
       });
@@ -954,7 +1061,7 @@
       const q = followupInput.value.trim();
       if (!q) return;
       followupInput.value = '';
-      executeStreamingAiQuery(`${q} regarding this text:`, false);
+      executeStreamingAiQuery(q, false, true);
     };
 
     followupSendBtn.addEventListener('click', handleFollowup);
@@ -972,6 +1079,7 @@
 
     currentPromptPrefix = promptPrefix || '';
     currentIsTranslation = isTranslation;
+    popoverHistory = [];
 
     const titleEl = shadowRoot.getElementById('omni-popover-title');
     if (titleEl) {
@@ -1050,11 +1158,26 @@
     popoverElement.style.left = `${Math.round(left)}px`;
 
     popoverElement.classList.add('visible');
-    executeStreamingAiQuery(promptPrefix, isTranslation);
+    executeStreamingAiQuery(promptPrefix, isTranslation, false);
+  }
+
+  function renderPopoverErrorHtml(errMsg) {
+    const safeMsg = (errMsg || 'Failed to get answer')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+    return `
+      <p style="color: #f87171;">⚠️ ${safeMsg}</p>
+      <div class="omni-popover-error-actions">
+        <button type="button" class="omni-mini-btn omni-retry-btn">🔄 Retry</button>
+        <button type="button" class="omni-mini-btn omni-open-settings-btn">⚙️ Settings / API Key</button>
+      </div>
+    `;
   }
 
   // Execute Streaming AI Query via Long-Lived Background Port
-  function executeStreamingAiQuery(promptPrefix, isTranslation = false) {
+  function executeStreamingAiQuery(promptPrefix, isTranslation = false, isFollowup = false) {
     const contentEl = shadowRoot.getElementById('omni-popover-content');
     setElementHTML(contentEl, `<p><span class="omni-spinner"></span>${isTranslation ? `Translating to ${currentTargetLanguage}...` : 'Analyzing selected text...'}</p>`);
 
@@ -1062,6 +1185,11 @@
       try { activeStreamPort.disconnect(); } catch (e) {}
       activeStreamPort = null;
     }
+
+    const requestPrompt = isFollowup
+      ? promptPrefix
+      : (promptPrefix || 'Explain this simply and concisely:');
+    const historyToSend = isFollowup ? popoverHistory.slice(-6) : [];
 
     let port;
     try {
@@ -1072,14 +1200,16 @@
       safeSendMessage(
         {
           type: 'FETCH_GEMINI_EXPLANATION',
-          prompt: isTranslation ? `Translate into ${currentTargetLanguage}` : promptPrefix,
-          text: currentSelectedText
+          prompt: isTranslation ? `Translate into ${currentTargetLanguage}` : requestPrompt,
+          text: currentSelectedText,
+          history: historyToSend
         },
         (response) => {
           if (response && response.success) {
             setElementHTML(contentEl, renderMarkdown(response.text));
+            recordPopoverTurn(requestPrompt, response.text, isFollowup);
           } else {
-            setElementHTML(contentEl, `<p style="color: #f87171;">⚠️ ${(response && response.error) || 'Failed to get answer'}</p>`);
+            setElementHTML(contentEl, renderPopoverErrorHtml(response?.error));
           }
         }
       );
@@ -1088,8 +1218,18 @@
 
     let accumulatedText = '';
     let receivedFirstChunk = false;
+    let streamSettled = false;
+
+    function recordPopoverTurn(uPrompt, mReply, followupFlag) {
+      if (!mReply) return;
+      const userText = followupFlag ? uPrompt : `${uPrompt}\n\n"${currentSelectedText}"`;
+      popoverHistory.push({ role: 'user', text: userText });
+      popoverHistory.push({ role: 'model', text: mReply });
+      if (popoverHistory.length > 8) popoverHistory = popoverHistory.slice(-8);
+    }
 
     port.onMessage.addListener((msg) => {
+      if (msg.type === 'PING') return; // Service worker keepalive
       if (msg.type === 'CHUNK') {
         if (!receivedFirstChunk) {
           receivedFirstChunk = true;
@@ -1099,12 +1239,15 @@
         setElementHTML(contentEl, renderMarkdown(accumulatedText) + '<span class="omni-cursor"></span>');
         contentEl.scrollTop = contentEl.scrollHeight;
       } else if (msg.type === 'DONE') {
+        streamSettled = true;
         setElementHTML(contentEl, renderMarkdown(accumulatedText));
         contentEl.scrollTop = contentEl.scrollHeight;
+        recordPopoverTurn(requestPrompt, accumulatedText, isFollowup);
         try { port.disconnect(); } catch (e) {}
         activeStreamPort = null;
       } else if (msg.type === 'ERROR') {
-        setElementHTML(contentEl, `<p style="color: #f87171;">⚠️ ${msg.error || 'Failed to stream response'}</p>`);
+        streamSettled = true;
+        setElementHTML(contentEl, renderPopoverErrorHtml(msg.error || 'Failed to stream response'));
         try { port.disconnect(); } catch (e) {}
         activeStreamPort = null;
       }
@@ -1112,20 +1255,22 @@
 
     port.onDisconnect.addListener(() => {
       activeStreamPort = null;
-      if (!receivedFirstChunk) {
-        // Fallback to standard FETCH_GEMINI_EXPLANATION if stream disconnected before emitting tokens
+      if (!streamSettled && !receivedFirstChunk) {
+        // Fallback to non-streaming call ONLY if stream dropped before settling
         safeSendMessage(
           {
             type: 'FETCH_GEMINI_EXPLANATION',
-            prompt: isTranslation ? `Translate into ${currentTargetLanguage}` : promptPrefix,
-            text: currentSelectedText
+            prompt: isTranslation ? `Translate into ${currentTargetLanguage}` : requestPrompt,
+            text: currentSelectedText,
+            history: historyToSend
           },
           (response) => {
             if (response && response.success && response.text) {
               setElementHTML(contentEl, renderMarkdown(response.text));
+              recordPopoverTurn(requestPrompt, response.text, isFollowup);
             } else {
               const errMsg = (response && response.error) || (chrome.runtime.lastError && chrome.runtime.lastError.message) || 'Stream disconnected. Check settings or refresh.';
-              setElementHTML(contentEl, `<p style="color: #f87171;">⚠️ ${errMsg}</p>`);
+              setElementHTML(contentEl, renderPopoverErrorHtml(errMsg));
             }
           }
         );
@@ -1134,21 +1279,21 @@
 
     port.postMessage({
       type: 'START_STREAM',
-      prompt: promptPrefix,
-      text: currentSelectedText,
+      prompt: requestPrompt,
+      text: isFollowup ? '' : currentSelectedText,
+      history: historyToSend,
       isTranslation: isTranslation,
       targetLanguage: currentTargetLanguage
     });
   }
 
-  // Resilient Markdown & Code Block Formatter (Full formatting like official Gemini app)
+  // Resilient Markdown & Code Block Formatter
   function renderMarkdown(md) {
     if (!md) return '';
 
-    // 1. Extract fenced code blocks (handling open streaming blocks too)
     const codeBlocks = [];
     let text = md.replace(/```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)(?:```|$)/g, (match, lang, code) => {
-      const placeholder = `__CODE_BLOCK_${codeBlocks.length}__`;
+      const placeholder = `\u0000MONOCLECB${codeBlocks.length}\u0000`;
       codeBlocks.push({
         lang: (lang || 'code').trim().toLowerCase(),
         code: code
@@ -1156,21 +1301,23 @@
       return placeholder;
     });
 
-    // 2. Escape prose text
     text = text
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;');
 
-    // 3. Headings, bold, italics, inline code, and lists
     text = text
       .replace(/^#### (.*$)/gim, '<h5 style="margin: 6px 0 3px 0; color: #cbd5e1; font-weight: 600;">$1</h5>')
       .replace(/^### (.*$)/gim, '<h4 style="margin: 8px 0 4px 0; color: #a5b4fc; font-weight: 700;">$1</h4>')
       .replace(/^## (.*$)/gim, '<h3 style="margin: 10px 0 6px 0; color: #c7d2fe; font-weight: 700;">$1</h3>')
+      .replace(/^# (.*$)/gim, '<h3 style="margin: 10px 0 6px 0; color: #e0e7ff; font-weight: 800;">$1</h3>')
+      .replace(/^&gt;\s?(.*$)/gim, '<blockquote>$1</blockquote>')
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
       .replace(/\*\*(.*?)\*\*/gim, '<strong>$1</strong>')
-      .replace(/\*(.*?)\*/gim, '<em>$1</em>')
-      .replace(/`([^`]+)`/gim, '<code class="monocle-inline-code">$1</code>')
-      .replace(/^\s*[-•*]\s+(.*$)/gim, '<li>$1</li>');
+      .replace(/(^|[^*])\*([^*\n]+)\*/gim, '$1<em>$2</em>')
+      .replace(/`([^`\n]+)`/gim, '<code class="monocle-inline-code">$1</code>')
+      .replace(/^\s*[-•*]\s+(.*$)/gim, '<li>$1</li>')
+      .replace(/^\s*\d+\.\s+(.*$)/gim, '<li>$1</li>');
 
     if (text.includes('<li>')) {
       text = text.replace(/((?:<li>.*<\/li>\s*)+)/gim, '<ul style="margin: 6px 0; padding-left: 20px;">$1</ul>');
@@ -1179,7 +1326,6 @@
     text = text.replace(/\n\n/g, '<p style="margin: 6px 0;"></p>');
     text = text.replace(/\n/g, '<br>');
 
-    // 4. Reinsert code blocks
     codeBlocks.forEach((cb, idx) => {
       const escapedCode = cb.code
         .replace(/&/g, '&amp;')
@@ -1196,7 +1342,7 @@
         </div>
       `.trim();
 
-      text = text.replace(`__CODE_BLOCK_${idx}__`, blockHtml);
+      text = text.replace(`\u0000MONOCLECB${idx}\u0000`, blockHtml);
     });
 
     return text;

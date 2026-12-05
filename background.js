@@ -5,74 +5,95 @@ chrome.sidePanel
   ?.setPanelBehavior({ openPanelOnActionClick: true })
   .catch((err) => console.log('Panel behavior notice:', err));
 
-// Auto-migrate any invalid, non-existent, or deprecated model references (pro, 2.5, 2.0, 1.5) to gemini-3.8-flash
+const RETIRED_OR_INVALID_MODELS = new Set([
+  'gemini-3-flash',
+  'gemini-3.8-pro',
+  'gemini-1.5-flash',
+  'gemini-1.5-pro',
+  'gemini-1.0-pro',
+  'gemini-pro',
+  'gemini-2.0-flash',
+  'gemini-2.0-flash-exp',
+  'gemini-2.5-flash',
+  'gemini-2.5-pro'
+]);
+
+const DEFAULT_GEMINI_CANDIDATES = [
+  'gemini-3.8-flash',
+  'gemini-4-hydrogen',
+  'gemini-3.5-flash-lite',
+  'gemini-3-flash-preview'
+];
+
+// Auto-migrate stale or invalid model identifiers while keeping 'auto' and real model names intact
 function migrateDeprecatedModels() {
   chrome.storage.local.get(['geminiModel', 'workingGeminiModel'], (data) => {
     const updates = {};
-    const isInvalidModel = (m) => !m || m === 'auto' || m.includes('pro') || m.includes('2.5') || m.includes('2.0') || m.includes('1.5');
-    if (isInvalidModel(data.geminiModel)) {
-      updates.geminiModel = 'gemini-3.8-flash';
+    if (data.geminiModel && RETIRED_OR_INVALID_MODELS.has(normalizeGeminiModelName(data.geminiModel, true))) {
+      updates.geminiModel = 'auto';
     }
-    if (isInvalidModel(data.workingGeminiModel)) {
-      updates.workingGeminiModel = 'gemini-3.8-flash';
+    if (data.workingGeminiModel && RETIRED_OR_INVALID_MODELS.has(normalizeGeminiModelName(data.workingGeminiModel, true))) {
+      updates.workingGeminiModel = '';
+    }
+    if (!data.geminiModel) {
+      updates.geminiModel = 'auto';
     }
     if (Object.keys(updates).length > 0) {
       chrome.storage.local.set(updates);
     }
   });
 }
+
+function setupContextMenus() {
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: 'monocle_explain_selection',
+      title: '⚡ Monocle: Quick Explain "%s"',
+      contexts: ['selection']
+    });
+    chrome.contextMenus.create({
+      id: 'monocle_custom_prompt',
+      title: '✨ Monocle: Custom Prompt with Selection...',
+      contexts: ['selection']
+    });
+    chrome.contextMenus.create({
+      id: 'monocle_translate_selection',
+      title: '🌐 Monocle: Translate "%s"',
+      contexts: ['selection']
+    });
+    chrome.contextMenus.create({
+      id: 'monocle_send_to_sidepanel',
+      title: '💬 Monocle: Open in Side Panel',
+      contexts: ['selection']
+    });
+    chrome.contextMenus.create({
+      id: 'monocle_summarize_page',
+      title: '📄 Monocle: 30s TL;DR of Page',
+      contexts: ['page']
+    });
+    chrome.contextMenus.create({
+      id: 'monocle_snip_diagram',
+      title: '📸 Monocle: Snip Diagram / Formula (Alt+S)',
+      contexts: ['page', 'image']
+    });
+  });
+}
+
 migrateDeprecatedModels();
-chrome.runtime.onInstalled.addListener(migrateDeprecatedModels);
+chrome.runtime.onInstalled.addListener(() => {
+  migrateDeprecatedModels();
+  setupContextMenus();
+});
 chrome.runtime.onStartup?.addListener(migrateDeprecatedModels);
 
-// Context Menu Setup
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.create({
-    id: 'monocle_explain_selection',
-    title: '⚡ Monocle: Quick Explain "%s"',
-    contexts: ['selection']
-  });
-
-  chrome.contextMenus.create({
-    id: 'monocle_custom_prompt',
-    title: '✨ Monocle: Custom Prompt with Selection...',
-    contexts: ['selection']
-  });
-
-  chrome.contextMenus.create({
-    id: 'monocle_translate_selection',
-    title: '🌐 Monocle: Translate "%s"',
-    contexts: ['selection']
-  });
-
-  chrome.contextMenus.create({
-    id: 'monocle_send_to_sidepanel',
-    title: '💬 Monocle: Open in Side Panel',
-    contexts: ['selection']
-  });
-
-  chrome.contextMenus.create({
-    id: 'monocle_summarize_page',
-    title: '📄 Monocle: 30s TL;DR of Page',
-    contexts: ['page']
-  });
-
-  chrome.contextMenus.create({
-    id: 'monocle_snip_diagram',
-    title: '📸 Monocle: Snip Diagram / Formula (Alt+S)',
-    contexts: ['page', 'image']
-  });
-});
-
-// Keyboard Command Listener (Alt + S)
-chrome.commands.onCommand.addListener(async (command) => {
-  if (command === 'snip_diagram') {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (tab && tab.id) {
-      chrome.tabs.sendMessage(tab.id, { type: 'START_SNIP' }).catch(() => {});
-    }
-  }
-});
+// Safe broadcast to sidepanel / extension views
+function safeBroadcast(message) {
+  try {
+    chrome.runtime.sendMessage(message, () => {
+      void chrome.runtime.lastError;
+    });
+  } catch (e) {}
+}
 
 // Helper: Clean tab title for documents, PDFs, and local files
 function getCleanTabTitle(tab) {
@@ -88,6 +109,41 @@ function getCleanTabTitle(tab) {
   return tab.title || 'Document';
 }
 
+// Helper: Start snipping in page, or fall back to capturing tab & opening in-panel cropper (for PDFs/restricted tabs)
+async function triggerSnipForTab(tab) {
+  if (!tab || !tab.id) return;
+  try {
+    await chrome.tabs.sendMessage(tab.id, { type: 'START_SNIP' });
+  } catch (err) {
+    // Native PDF viewer or restricted page where content script cannot overlay
+    try {
+      const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId || null, { format: 'png' });
+      if (!dataUrl) return;
+      const pdfCropPayload = {
+        dataUrl,
+        title: getCleanTabTitle(tab),
+        url: tab.url || '',
+        timestamp: Date.now()
+      };
+      await chrome.storage.local.set({ pendingPdfCrop: pdfCropPayload });
+      await openSidePanelSafe(tab.id);
+      setTimeout(() => {
+        safeBroadcast({ type: 'OPEN_PDF_CROP_MODAL', payload: pdfCropPayload });
+      }, 350);
+    } catch (capErr) {
+      console.warn('PDF/restricted snip capture failed:', capErr);
+    }
+  }
+}
+
+// Keyboard Command Listener (Alt + S)
+chrome.commands.onCommand.addListener(async (command) => {
+  if (command === 'snip_diagram') {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tab) await triggerSnipForTab(tab);
+  }
+});
+
 // Handle Context Menu clicks
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (!tab || !tab.id) return;
@@ -101,13 +157,8 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
         text: selectedText
       });
     } catch (err) {
-      // Content script is unreachable (e.g. Chrome native PDF viewer, local file without permission, or restricted tab)
-      // Fallback: Open side panel and trigger explanation immediately
       await saveContextAndOpenPanel(tab.id, selectedText, cleanTitle, tab.url, 'EXPLAIN');
-      safeBroadcast({
-        type: 'TRIGGER_EXPLAIN_IN_PANEL',
-        text: selectedText
-      });
+      safeBroadcast({ type: 'TRIGGER_EXPLAIN_IN_PANEL', text: selectedText });
     }
   } else if (info.menuItemId === 'monocle_custom_prompt') {
     try {
@@ -117,10 +168,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
       });
     } catch (err) {
       await saveContextAndOpenPanel(tab.id, selectedText, cleanTitle, tab.url, 'CUSTOM_PROMPT');
-      safeBroadcast({
-        type: 'FOCUS_CUSTOM_PROMPT',
-        text: selectedText
-      });
+      safeBroadcast({ type: 'FOCUS_CUSTOM_PROMPT', text: selectedText });
     }
   } else if (info.menuItemId === 'monocle_translate_selection') {
     try {
@@ -129,12 +177,8 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
         text: selectedText
       });
     } catch (err) {
-      // Fallback: Open side panel and trigger translation immediately
       await saveContextAndOpenPanel(tab.id, selectedText, cleanTitle, tab.url, 'TRANSLATE');
-      safeBroadcast({
-        type: 'TRIGGER_TRANSLATE_IN_PANEL',
-        text: selectedText
-      });
+      safeBroadcast({ type: 'TRIGGER_TRANSLATE_IN_PANEL', text: selectedText });
     }
   } else if (info.menuItemId === 'monocle_send_to_sidepanel' || info.menuItemId === 'omni_send_to_sidepanel') {
     await saveContextAndOpenPanel(tab.id, selectedText, cleanTitle, tab.url);
@@ -142,121 +186,134 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     await saveContextAndOpenPanel(tab.id, selectedText, cleanTitle, tab.url, 'TLDR');
     safeBroadcast({ type: 'TRIGGER_PAGE_TLDR' });
   } else if (info.menuItemId === 'monocle_snip_diagram' || info.menuItemId === 'omni_snip_diagram') {
-    chrome.tabs.sendMessage(tab.id, { type: 'START_SNIP' }).catch(() => {});
+    await triggerSnipForTab(tab);
   }
 });
 
-// Helper: Safe broadcast to sidepanel / extension views (clears lastError if sidepanel isn't open)
-function safeBroadcast(message) {
+async function openSidePanelSafe(tabId) {
   try {
-    chrome.runtime.sendMessage(message, () => {
-      // Accessing chrome.runtime.lastError silences the unhandled error
-      void chrome.runtime.lastError;
-    });
-  } catch (e) {
-    // Service worker tearing down
+    await chrome.sidePanel.open({ tabId });
+    return true;
+  } catch (err) {
+    try {
+      const win = await chrome.windows.getCurrent();
+      if (win?.id) {
+        await chrome.sidePanel.open({ windowId: win.id });
+        return true;
+      }
+    } catch (e2) {}
+    return false;
   }
 }
 
 // Helper: Save context and open side panel
-async function saveContextAndOpenPanel(tabId, text, title, url, pendingAction = null) {
-  let cleanTitle = title || 'Web Page';
-  if (cleanTitle.startsWith('file:///') && url) {
-    try {
-      const pathname = new URL(url).pathname;
-      const filename = pathname.split('/').filter(Boolean).pop();
-      if (filename) cleanTitle = decodeURIComponent(filename);
-    } catch (e) {}
+async function saveContextAndOpenPanel(tabId, text, title, url, pendingAction = null, preserveExistingText = false) {
+  const cleanTitle = getCleanTabTitle({ title, url });
+  let finalText = (text || '').trim();
+
+  if (preserveExistingText && !finalText) {
+    const existing = await chrome.storage.local.get(['currentContext']);
+    finalText = existing.currentContext?.text || '';
   }
 
   const contextData = {
-    text: (text || '').trim(),
+    text: finalText,
     title: cleanTitle,
     url: url || '',
     timestamp: Date.now(),
-    pendingAction: pendingAction
+    actionId: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    pendingAction
   };
 
   await chrome.storage.local.set({ currentContext: contextData });
+  const opened = await openSidePanelSafe(tabId);
 
-  try {
-    await chrome.sidePanel.open({ tabId });
-  } catch (err) {
-    // Fallback for window-based opening if tabId fails
-    const win = await chrome.windows.getCurrent();
-    if (win?.id) {
-      await chrome.sidePanel.open({ windowId: win.id }).catch(() => {});
-    }
-  }
-
-  // Notify any active sidepanel listening
   safeBroadcast({
     type: 'CONTEXT_UPDATED',
     data: contextData
   });
+
+  return opened;
 }
 
-// Listen to messages from content scripts or side panel
+// Runtime Message Listener
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'OPEN_SIDE_PANEL_WITH_TEXT') {
     const tabId = sender.tab ? sender.tab.id : null;
     if (tabId) {
       saveContextAndOpenPanel(tabId, message.text, sender.tab.title, sender.tab.url)
-        .then(() => sendResponse({ success: true }))
+        .then((opened) => sendResponse({ success: opened }))
         .catch((err) => sendResponse({ success: false, error: err.message }));
-      return true; // Keep message channel open for async response
+      return true;
     }
+  }
+
+  if (message.type === 'OPEN_SIDE_PANEL_SETTINGS') {
+    const handleOpenSettings = async () => {
+      let tabId = sender.tab ? sender.tab.id : null;
+      if (!tabId) {
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        tabId = tab?.id;
+      }
+      if (tabId) {
+        const opened = await saveContextAndOpenPanel(tabId, message.text || '', sender.tab?.title, sender.tab?.url, 'OPEN_SETTINGS', true);
+        setTimeout(() => safeBroadcast({ type: 'OPEN_SETTINGS' }), 250);
+        return opened;
+      }
+      safeBroadcast({ type: 'OPEN_SETTINGS' });
+      return false;
+    };
+    handleOpenSettings()
+      .then((opened) => sendResponse({ success: opened }))
+      .catch((err) => sendResponse({ success: false, error: err.message }));
+    return true;
   }
 
   if (message.type === 'SELECTION_CHANGED') {
     const contextData = {
-      text: message.text.trim(),
-      title: message.title || (sender.tab ? sender.tab.title : 'Web Page'),
+      text: (message.text || '').trim(),
+      title: message.title || (sender.tab ? getCleanTabTitle(sender.tab) : 'Web Page'),
       url: message.url || (sender.tab ? sender.tab.url : ''),
       timestamp: Date.now()
     };
     chrome.storage.local.set({ currentContext: contextData });
-    safeBroadcast({
-      type: 'CONTEXT_UPDATED',
-      data: contextData
-    });
+    safeBroadcast({ type: 'CONTEXT_UPDATED', data: contextData });
     sendResponse({ success: true });
     return true;
   }
 
   if (message.type === 'START_SNIP_REQUEST') {
     chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
-      if (tab && tab.id) {
-        chrome.tabs.sendMessage(tab.id, { type: 'START_SNIP' }).catch(() => {});
-      }
-    });
-    sendResponse({ success: true });
+      if (tab) return triggerSnipForTab(tab);
+    }).then(() => sendResponse({ success: true }))
+      .catch((err) => sendResponse({ success: false, error: err.message }));
     return true;
   }
 
   if (message.type === 'PROCESS_SNIP_AREA') {
     const tabId = sender.tab ? sender.tab.id : null;
-    chrome.tabs.captureVisibleTab(null, { format: 'png' }, async (dataUrl) => {
+    chrome.tabs.captureVisibleTab(sender.tab?.windowId || null, { format: 'png' }, async (dataUrl) => {
       if (chrome.runtime.lastError || !dataUrl) {
         console.error('Failed to capture screen:', chrome.runtime.lastError);
+        sendResponse({ success: false, error: chrome.runtime.lastError?.message || 'Screen capture failed' });
         return;
       }
       const snipPayload = {
         dataUrl,
         area: message.area,
-        title: sender.tab?.title || 'Diagram',
+        title: getCleanTabTitle(sender.tab) || 'Diagram',
         url: sender.tab?.url || '',
         timestamp: Date.now()
       };
       await chrome.storage.local.set({ lastSnipPayload: snipPayload });
       if (tabId) {
-        await saveContextAndOpenPanel(tabId, '[Diagram Snip]', sender.tab.title, sender.tab.url);
+        await saveContextAndOpenPanel(tabId, '', sender.tab.title, sender.tab.url, null, true);
       }
       setTimeout(() => {
         safeBroadcast({ type: 'SNIP_READY_FOR_CROP', payload: snipPayload });
-      }, 350);
+      }, 300);
+      sendResponse({ success: true });
     });
-    sendResponse({ success: true });
     return true;
   }
 
@@ -268,15 +325,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === 'FETCH_GEMINI_EXPLANATION') {
-    handleGeminiExplanation(message.prompt, message.text)
+    handleGeminiExplanation(message.prompt, message.text, message.history)
       .then((result) => sendResponse({ success: true, text: result }))
       .catch((err) => sendResponse({ success: false, error: err.message }));
-    return true; // Keep message channel open for async response
+    return true;
   }
 
   if (message.type === 'TEST_GEMINI_KEY') {
     testGeminiKey(message.key)
-      .then((res) => sendResponse({ success: true, models: res.models, version: res.version }))
+      .then((res) => sendResponse({ success: true, ...res }))
       .catch((err) => sendResponse({ success: false, error: err.message }));
     return true;
   }
@@ -318,28 +375,50 @@ Format your response cleanly in structured markdown as follows:
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name === 'monocle-stream') {
     const abortController = new AbortController();
+    let portAlive = true;
+
+    // Periodic heartbeat keeps MV3 service worker awake while waiting for API responses
+    const keepaliveInterval = setInterval(() => {
+      if (!portAlive) return;
+      try {
+        port.postMessage({ type: 'PING' });
+      } catch (e) {
+        portAlive = false;
+      }
+    }, 15000);
 
     port.onDisconnect.addListener(() => {
+      portAlive = false;
+      clearInterval(keepaliveInterval);
       abortController.abort();
     });
 
     port.onMessage.addListener(async (message) => {
       if (message.type === 'START_STREAM') {
         try {
-          await handleStreamingRequest(message, (chunk) => {
+          await handleStreamingRequest(
+            message,
+            (chunk) => {
+              if (!portAlive) return;
+              try {
+                port.postMessage({ type: 'CHUNK', text: chunk });
+              } catch (e) {}
+            },
+            abortController.signal
+          );
+          if (portAlive) {
             try {
-              port.postMessage({ type: 'CHUNK', text: chunk });
+              port.postMessage({ type: 'DONE' });
             } catch (e) {}
-          }, abortController.signal);
-          try {
-            port.postMessage({ type: 'DONE' });
-          } catch (e) {}
+          }
         } catch (err) {
-          if (!abortController.signal.aborted) {
+          if (portAlive && !abortController.signal.aborted) {
             try {
               port.postMessage({ type: 'ERROR', error: err.message || 'Stream connection error' });
             } catch (e) {}
           }
+        } finally {
+          clearInterval(keepaliveInterval);
         }
       }
     });
@@ -348,24 +427,42 @@ chrome.runtime.onConnect.addListener((port) => {
 
 // Central streaming dispatcher
 async function handleStreamingRequest(request, onChunk, signal) {
-  const { geminiApiKey, geminiModel, targetLanguage, customEndpoint, selectedEngine } = await chrome.storage.local.get([
+  const {
+    geminiApiKey,
+    geminiModel,
+    thinkingLevel,
+    targetLanguage,
+    customEndpoint,
+    lastEngine,
+    defaultEngine,
+    selectedEngine
+  } = await chrome.storage.local.get([
     'geminiApiKey',
     'geminiModel',
+    'thinkingLevel',
     'targetLanguage',
     'customEndpoint',
+    'lastEngine',
+    'defaultEngine',
     'selectedEngine'
   ]);
 
   const activeTargetLang = request.targetLanguage || targetLanguage || 'English';
+  const activeThinking = (thinkingLevel || 'LOW').toUpperCase();
 
   // 1. Vision Streaming
   if (request.isVision && request.base64Image) {
     if (!geminiApiKey || !geminiApiKey.trim()) {
-      throw new Error('Please enter your free Google Gemini API key in Settings to analyze diagrams and formulas.');
+      throw new Error('Please enter your free Google Gemini API key in ⚙️ Settings to analyze diagrams and formulas.');
     }
     const cleanBase64 = request.base64Image.replace(/^data:image\/[a-z]+;base64,/, '');
-    const visionPayload = [
+    const visionPrompt =
+      request.prompt ||
+      'Analyze this technical diagram, chart, or mathematical formula. Break down its components, flow, meaning, and key concepts in clear, structured markdown:';
+
+    const visionContents = [
       {
+        role: 'user',
         parts: [
           {
             inlineData: {
@@ -373,970 +470,1129 @@ async function handleStreamingRequest(request, onChunk, signal) {
               data: cleanBase64
             }
           },
-          {
-            text: request.prompt || 'Analyze this technical diagram, chart, or mathematical formula. Break down its components, flow, meaning, and key concepts in clear, structured markdown:'
-          }
+          { text: visionPrompt }
         ]
       }
     ];
-    return await streamGeminiContents(geminiApiKey.trim(), visionPayload, geminiModel, onChunk, signal, request.prompt, cleanBase64);
+
+    return await executeGeminiStream(geminiApiKey.trim(), {
+      contents: visionContents,
+      promptText: visionPrompt,
+      imageBase64: cleanBase64,
+      preferredModel: geminiModel,
+      thinkingLevel: activeThinking,
+      onChunk,
+      signal
+    });
   }
 
   // 2. Multilingual Translation or Text Prompt
   let fullPrompt = '';
   if (request.isTranslation) {
-    fullPrompt = buildTranslationPrompt(request.text, activeTargetLang);
+    fullPrompt = buildTranslationPrompt(request.text || '', activeTargetLang);
   } else if (request.prompt && request.text) {
     if (request.prompt.includes(request.text)) {
       fullPrompt = request.prompt;
     } else {
-      fullPrompt = `${request.prompt}\n\n"${request.text}"`;
+      fullPrompt = `${request.prompt}\n\nSelected text:\n"""\n${request.text}\n"""`;
     }
   } else {
     fullPrompt = request.prompt || request.text || '';
   }
 
-  // If user provided Gemini API key
-  if (geminiApiKey && geminiApiKey.trim()) {
-    const textPayload = [
-      {
-        parts: [{ text: fullPrompt }]
+  // Build multi-turn contents array if history is supplied
+  const contents = [];
+  if (Array.isArray(request.history) && request.history.length > 0) {
+    for (const turn of request.history.slice(-8)) {
+      if (turn && turn.text && (turn.role === 'user' || turn.role === 'model')) {
+        contents.push({
+          role: turn.role,
+          parts: [{ text: turn.text }]
+        });
       }
-    ];
-    return await streamGeminiContents(geminiApiKey.trim(), textPayload, geminiModel, onChunk, signal, fullPrompt);
+    }
+  }
+  contents.push({
+    role: 'user',
+    parts: [{ text: fullPrompt }]
+  });
+
+  // Format prompt with history text fallback for single-input APIs
+  let promptWithHistory = fullPrompt;
+  if (Array.isArray(request.history) && request.history.length > 0) {
+    const histLines = request.history
+      .slice(-6)
+      .filter(t => t && t.text)
+      .map(t => `${t.role === 'model' ? 'Assistant' : 'User'}: ${t.text}`)
+      .join('\n\n');
+    if (histLines) {
+      promptWithHistory = `Previous conversation:\n${histLines}\n\nCurrent request:\n${fullPrompt}`;
+    }
   }
 
-  // If user configured a custom endpoint and selected custom engine
-  if (customEndpoint && customEndpoint.trim() && selectedEngine === 'custom') {
-    const response = await fetch(customEndpoint.trim(), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt: fullPrompt, text: request.text || '' }),
+  // 3. Call Google Gemini API if configured
+  if (geminiApiKey && geminiApiKey.trim()) {
+    return await executeGeminiStream(geminiApiKey.trim(), {
+      contents,
+      promptText: promptWithHistory,
+      imageBase64: null,
+      preferredModel: geminiModel,
+      thinkingLevel: activeThinking,
+      onChunk,
       signal
     });
-    if (!response.ok) {
-      throw new Error(`Custom endpoint error: HTTP ${response.status}`);
-    }
-    const data = await response.json();
-    const resultText = data.response || data.text || data.message || JSON.stringify(data);
-    onChunk(resultText);
+  }
+
+  // 4. Custom endpoint (Ollama / OpenAI-compatible / Local HTTP)
+  const isCustomPreferred =
+    customEndpoint &&
+    customEndpoint.trim() &&
+    (selectedEngine === 'custom' || lastEngine === 'custom' || defaultEngine === 'custom' || customEndpoint.includes(':11434') || customEndpoint.includes('/v1/chat/completions') || customEndpoint.includes('/api/'));
+
+  if (isCustomPreferred) {
+    const text = await callCustomEndpoint(customEndpoint.trim(), fullPrompt, request.text || '', signal);
+    onChunk(text);
     return;
   }
 
-  // Fallback preview when no API key is configured yet (stream simulated tokens)
+  // 5. Fallback smart preview when no API key is configured yet
   await streamSimulatedFallback(request.text || '', request.isTranslation ? `Translation to ${activeTargetLang}` : request.prompt, onChunk, signal);
 }
 
-// Simulated fallback typing animation when user hasn't added an API key
+// Simulated fallback typing animation when no API key is present
 async function streamSimulatedFallback(text, prompt, onChunk, signal) {
   const preview = generateQuickSmartAnalysis(text, prompt);
   const words = preview.split(/(\s+)/);
   for (const word of words) {
     if (signal?.aborted) break;
     onChunk(word);
-    await new Promise(r => setTimeout(r, 16));
+    await new Promise((r) => setTimeout(r, 12));
   }
 }
 
 // Monocle Developer & Knowledge System Instruction
-const MONOCLE_SYSTEM_INSTRUCTION = {
-  parts: [{
-    text: `You are Monocle AI, an expert AI reading companion and senior software engineer powered by Google Gemini.
-Your mission is to provide direct, intelligent, high-value answers.
+const MONOCLE_SYSTEM_TEXT = `You are Monocle AI, an expert AI reading companion and senior software engineer powered by Google Gemini.
+Your mission is to provide direct, accurate, high-value answers.
 
 CRITICAL INSTRUCTIONS FOR CODE & PROGRAMMING:
 1. When asked for code, programming solutions, implementations, or scripts: ALWAYS provide COMPLETE, fully working, production-ready code.
-2. NEVER give high-level hand-wavy text or placeholders like "// TODO: implement here", "// write your logic here", or "you can use library X". Write the actual working code!
+2. NEVER give hand-wavy pseudocode or placeholders like "// TODO: implement here". Write the actual working code!
 3. Format all code inside standard markdown fenced code blocks with the exact language identifier (e.g., \`\`\`python, \`\`\`javascript, \`\`\`typescript, \`\`\`html, \`\`\`css, \`\`\`bash, \`\`\`sql, etc.).
-4. Include clear comments explaining critical logic, proper error handling, and best practices.
-5. Provide a brief explanation before or after the code explaining how it works and how to run it.
+4. Include concise explanations and usage instructions.
 
 CRITICAL INSTRUCTIONS FOR GENERAL QUERIES:
-1. Be concise, structured, and insightful using clean markdown formatting (headings, bullet points, bold key terms).
-2. Directly fulfill the user's specific prompt and intent without unnecessary filler.`
-  }]
+1. Be clear, structured, and insightful using clean markdown (headings, bullet points, bold key terms).
+2. Directly fulfill the user's specific request without unnecessary filler.`;
+
+const MONOCLE_SYSTEM_INSTRUCTION = {
+  parts: [{ text: MONOCLE_SYSTEM_TEXT }]
 };
 
-const MONOCLE_SYSTEM_TEXT = MONOCLE_SYSTEM_INSTRUCTION.parts[0].text;
+// Normalize model identifier cleanly WITHOUT corrupting real model names like gemini-3.5-flash-lite or gemini-3-flash-preview
+function normalizeGeminiModelName(name, preserveKnownExact = false) {
+  if (!name) return 'auto';
+  let cleaned = name.trim().toLowerCase().replace(/^models\//, '').replace(/\s+/g, '-');
+  if (cleaned === 'auto' || cleaned === 'auto-detect') return 'auto';
 
-// Helper: Normalize model names to avoid formatting issues
-function normalizeGeminiModelName(name) {
-  if (!name || name === 'auto') return 'gemini-3.8-flash';
-  let cleaned = name.trim().toLowerCase().replace(/^models\//, '');
-  if (cleaned.includes('3.8') && cleaned.includes('flash')) return 'gemini-3.8-flash';
-  if (cleaned.includes('3') && cleaned.includes('flash')) return 'gemini-3-flash';
-  // Fully intercept and upgrade all non-existent pro variants and deprecated models to gemini-3.8-flash
-  if (cleaned.includes('pro') || cleaned.includes('2.5') || cleaned.includes('2.0') || cleaned.includes('1.5')) {
-    return 'gemini-3.8-flash';
+  if (!preserveKnownExact) {
+    // Only auto-heal definitely non-existent aliases that appeared in older builds
+    if (cleaned === 'gemini-3-flash' || cleaned === 'gemini-3.8-pro') {
+      return 'gemini-3.8-flash';
+    }
+    if (RETIRED_OR_INVALID_MODELS.has(cleaned)) {
+      return 'gemini-3.8-flash';
+    }
   }
-  cleaned = cleaned.replace(/\s+/g, '-');
-  return cleaned || 'gemini-3.8-flash';
+  return cleaned;
 }
 
-// Helper: Extract recommended replacement model from Google error string
+// Extract recommended replacement model from Google error message
 function extractRecommendedModel(errMessage) {
   if (!errMessage) return null;
-  const match = errMessage.match(/use models\/([a-zA-Z0-9._-]+)/i) ||
-                errMessage.match(/models\/([a-zA-Z0-9._-]+).*?(?:recommended|latest)/i);
+  const match =
+    errMessage.match(/use\s+(?:models\/)?([a-zA-Z0-9._-]+)/i) ||
+    errMessage.match(/(?:models\/)?([a-zA-Z0-9._-]+).*?(?:recommended|latest)/i);
   if (match && match[1]) {
-    return normalizeGeminiModelName(match[1]);
-  }
-  // If the model is not found or unsupported for generateContent, auto-heal to gemini-3.8-flash
-  const msg = errMessage.toLowerCase();
-  if (msg.includes('not found') || msg.includes('not supported for generatecontent')) {
-    return 'gemini-3.8-flash';
+    const normalized = normalizeGeminiModelName(match[1]);
+    return normalized === 'auto' ? null : normalized;
   }
   return null;
 }
 
-// Default prioritized candidate list for Google Gemini in 2026 (strictly verified active models)
-const DEFAULT_GEMINI_CANDIDATES = [
-  'gemini-3.8-flash',
-  'gemini-3-flash'
-];
-
-// Helper: Classify fatal Google API errors (so we don't waste time retrying)
-function checkFatalGeminiError(status, errMessage) {
-  const msg = (errMessage || '').toLowerCase();
-  // If Google says model is deprecated, not found or unsupported, don't abort fatal: let self-healing upgrade it!
-  if (msg.includes('no longer available') || msg.includes('update your code to use') || msg.includes('not available') || msg.includes('not found') || msg.includes('not supported for generatecontent')) {
-    return;
-  }
-  if (status === 400 && (msg.includes('api_key_invalid') || msg.includes('key not valid') || msg.includes('api key'))) {
-    throw new Error('Invalid Google Gemini API key. Please verify your key in Settings (⚙️).');
-  }
-  if (status === 403) {
-    if (msg.includes('permission_denied') || msg.includes('blocked') || msg.includes('not enabled')) {
-      throw new Error('Permission denied. Ensure Generative Language API is enabled in Google AI Studio.');
+// Extract visible answer text from generateContent parts (skipping internal thought blocks)
+function extractPartsText(parts) {
+  if (!Array.isArray(parts)) return '';
+  let text = '';
+  for (const part of parts) {
+    if (!part) continue;
+    if (part.thought === true) continue; // Ignore raw model reasoning blocks
+    if (typeof part.text === 'string' && part.text.length > 0) {
+      text += part.text;
     }
-    throw new Error(`Google API 403: ${errMessage || 'Access forbidden'}`);
   }
-  if (status === 429 || msg.includes('resource_exhausted') || msg.includes('quota')) {
-    throw new Error('Gemini API rate limit reached (Quota Exceeded). Please wait a moment or switch to ChatGPT / Claude tab in the side panel.');
-  }
+  return text;
 }
 
-// Fast, resilient SSE Stream Engine for Gemini with Interactions API and dynamic fallback
-async function streamGeminiContents(apiKey, contentsPayload, preferredModel, onChunk, signal, fallbackPromptText = '', imageBase64 = null) {
+// Extract visible answer text from Interactions API JSON responses (supports output_text, outputs[], steps[], candidates[])
+function extractInteractionsText(data) {
+  if (!data || typeof data !== 'object') return '';
+
+  if (typeof data.output_text === 'string' && data.output_text.trim()) {
+    return data.output_text;
+  }
+
+  // Primary Interactions API REST field: outputs[]
+  if (Array.isArray(data.outputs) && data.outputs.length > 0) {
+    let combined = '';
+    for (const out of data.outputs) {
+      if (!out) continue;
+      if (out.type === 'thought' || out.type === 'thought_summary' || out.type === 'thought_signature') continue;
+      if (typeof out.text === 'string') {
+        combined += out.text;
+      } else if (typeof out.content === 'string') {
+        combined += out.content;
+      } else if (Array.isArray(out.content)) {
+        for (const item of out.content) {
+          if (!item) continue;
+          if (item.type === 'thought' || item.type === 'thought_summary') continue;
+          if (typeof item.text === 'string') combined += item.text;
+        }
+      }
+    }
+    if (combined.trim()) return combined;
+  }
+
+  // Legacy / revision Interactions API field: steps[]
+  if (Array.isArray(data.steps) && data.steps.length > 0) {
+    let combined = '';
+    for (const step of data.steps) {
+      if (!step) continue;
+      if (step.type === 'thought' || step.type === 'thought_summary') continue;
+      if (Array.isArray(step.content)) {
+        for (const item of step.content) {
+          if (item && typeof item.text === 'string' && item.type !== 'thought') {
+            combined += item.text;
+          }
+        }
+      } else if (typeof step.text === 'string') {
+        combined += step.text;
+      }
+    }
+    if (combined.trim()) return combined;
+  }
+
+  // Standard fallback
+  const candText = extractPartsText(data.candidates?.[0]?.content?.parts);
+  if (candText) return candText;
+
+  return '';
+}
+
+// Rank discovered Gemini models for free-tier speed & reliability
+function rankGeminiModel(name) {
+  const l = name.toLowerCase();
+  if (l === 'gemini-3.8-flash') return 1000;
+  if (l === 'gemini-4-hydrogen') return 950;
+  if (l === 'gemini-3.5-flash-lite') return 900;
+  if (l === 'gemini-3.5-flash') return 860;
+  if (l === 'gemini-3-flash-preview') return 820;
+  if (l === 'gemini-4-neon') return 780;
+  if (l.includes('3.8') && l.includes('flash')) return 750;
+  if (l.includes('flash-lite')) return 700;
+  if (l.includes('flash') && !l.includes('1.5') && !l.includes('2.0')) return 650;
+  if (l.includes('gemini-4') && !l.includes('carbon')) return 600;
+  if (l.includes('gemini-3')) return 550;
+  if (l.includes('2.5-flash-lite')) return 500;
+  if (l.includes('2.5-flash')) return 450;
+  if (l.includes('gemma')) return 200;
+  if (l.includes('carbon') || l.includes('pro')) return 150;
+  return 100;
+}
+
+function isUsableTextChatModel(name) {
+  const l = name.toLowerCase();
+  return !/(embedding|aqa|imagen|veo|-tts|-audio|-live|-image|computer-use|deep-research|robotics|bison|learnlm|experimental)/.test(l);
+}
+
+// Memory + storage cache for live ListModels discovery
+let memoryModelCache = null;
+
+function getKeyTag(apiKey) {
+  return `${apiKey.length}_${apiKey.slice(-6)}`;
+}
+
+async function discoverLiveModels(apiKey, forceRefresh = false) {
   const cleanKey = (apiKey || '').trim();
-  if (!cleanKey) {
-    throw new Error('Please enter your free Google Gemini API key in Settings (⚙️).');
+  if (!cleanKey) return { models: [], version: 'v1beta' };
+
+  const keyTag = getKeyTag(cleanKey);
+  const now = Date.now();
+  const CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes
+
+  if (!forceRefresh) {
+    if (memoryModelCache && memoryModelCache.keyTag === keyTag && now - memoryModelCache.timestamp < CACHE_TTL_MS) {
+      return memoryModelCache;
+    }
+    const stored = await chrome.storage.local.get(['discoveredModelsCache']);
+    const c = stored.discoveredModelsCache;
+    if (c && c.keyTag === keyTag && Array.isArray(c.models) && c.models.length > 0 && now - c.timestamp < CACHE_TTL_MS) {
+      memoryModelCache = c;
+      return c;
+    }
   }
 
-  // 1. Primary: Google Interactions API (Official 2026 Gemini 3.8+ endpoint)
-  async function attemptInteractionsStream(modelName) {
-    const cleanName = normalizeGeminiModelName(modelName);
-    const url = `https://generativelanguage.googleapis.com/v1beta/interactions?key=${cleanKey}`;
-
-    let inputPayload;
-    if (imageBase64) {
-      inputPayload = [
-        {
-          type: 'text',
-          text: fallbackPromptText || 'Analyze this technical diagram, chart, or mathematical formula. Break down its components, flow, meaning, and key concepts in clear, structured markdown:'
-        },
-        {
-          type: 'image',
-          mime_type: 'image/png',
-          data: imageBase64
-        }
-      ];
-    } else {
-      inputPayload = fallbackPromptText || contentsPayload?.[0]?.parts?.[0]?.text || '';
-    }
-
-    const requestBody = {
-      model: cleanName,
-      input: inputPayload,
-      system_instruction: MONOCLE_SYSTEM_TEXT,
-      stream: true
-    };
-
-    const streamController = new AbortController();
-    const timer = setTimeout(() => streamController.abort(), 10000);
-    const onParentAbort = () => streamController.abort();
-    if (signal) signal.addEventListener('abort', onParentAbort);
-
-    let res;
+  let lastFetchError = '';
+  for (const ver of ['v1beta', 'v1']) {
     try {
-      res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(requestBody),
-        signal: streamController.signal
-      });
-    } catch (fetchErr) {
-      clearTimeout(timer);
-      if (signal) signal.removeEventListener('abort', onParentAbort);
-      if (signal?.aborted) throw new Error('Request was cancelled.');
-      throw new Error(`Connection timeout: ${fetchErr.message}`);
-    }
-
-    clearTimeout(timer);
-    if (signal) signal.removeEventListener('abort', onParentAbort);
-
-    if (!res.ok) {
-      const errData = await res.json().catch(() => null);
-      const errMsg = (errData && errData.error && errData.error.message) || `HTTP ${res.status}`;
-      checkFatalGeminiError(res.status, errMsg);
-      throw new Error(errMsg);
-    }
-
-    if (!res.body) throw new Error('Response body stream is unavailable.');
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder('utf-8');
-    let buffer = '';
-    let emittedAny = false;
-
-    try {
-      while (true) {
-        if (signal?.aborted) {
-          reader.cancel();
-          break;
-        }
-
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop();
-
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (trimmed.startsWith('data:')) {
-            const jsonStr = trimmed.slice(5).trim();
-            if (!jsonStr || jsonStr === '[DONE]') continue;
-            try {
-              const parsed = JSON.parse(jsonStr);
-              if (parsed.error) {
-                checkFatalGeminiError(parsed.error.code || 400, parsed.error.message);
-                throw new Error(parsed.error.message || 'Stream candidate error');
-              }
-
-              let chunk = null;
-              if (parsed.delta) {
-                if (typeof parsed.delta === 'string') {
-                  chunk = parsed.delta;
-                } else if (parsed.delta.content) {
-                  chunk = typeof parsed.delta.content === 'string' ? parsed.delta.content : parsed.delta.content.text;
-                } else if (parsed.delta.text) {
-                  chunk = parsed.delta.text;
-                } else if (parsed.delta.parts && parsed.delta.parts[0]?.text) {
-                  chunk = parsed.delta.parts[0].text;
-                }
-              } else if (parsed.content?.text) {
-                chunk = parsed.content.text;
-              } else if (parsed.text) {
-                chunk = parsed.text;
-              } else if (parsed.candidates?.[0]?.content?.parts?.[0]?.text) {
-                chunk = parsed.candidates[0].content.parts[0].text;
-              }
-
-              if (chunk) {
-                emittedAny = true;
-                onChunk(chunk);
-              }
-            } catch (err) {
-              if (err.message && !err.message.includes('JSON')) throw err;
-            }
-          }
-        }
-      }
-
-      if (buffer.trim().startsWith('data:')) {
-        const jsonStr = buffer.trim().slice(5).trim();
-        if (jsonStr && jsonStr !== '[DONE]') {
-          try {
-            const parsed = JSON.parse(jsonStr);
-            const chunk = parsed.delta?.text || parsed.delta?.content?.text || parsed.text || parsed.candidates?.[0]?.content?.parts?.[0]?.text;
-            if (chunk) {
-              emittedAny = true;
-              onChunk(chunk);
-            }
-          } catch (e) {}
-        }
-      }
-    } finally {
-      reader.releaseLock();
-    }
-
-    if (emittedAny) {
-      chrome.storage.local.set({
-        workingGeminiModel: cleanName,
-        workingGeminiVersion: 'interactions'
-      });
-      return true;
-    }
-
-    throw new Error(`Empty response from ${cleanName} interactions`);
-  }
-
-  // 2. Secondary: Fallback to streamGenerateContent
-  async function attemptLegacyStream(modelName) {
-    const cleanName = normalizeGeminiModelName(modelName);
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${cleanName}:streamGenerateContent?alt=sse&key=${cleanKey}`;
-
-    const requestBody = {
-      contents: contentsPayload,
-      systemInstruction: MONOCLE_SYSTEM_INSTRUCTION,
-      generationConfig: {
-        maxOutputTokens: 4096
-      }
-    };
-
-    // Strict 10-second timeout for stream connection/first token
-    const streamController = new AbortController();
-    const timer = setTimeout(() => streamController.abort(), 10000);
-
-    const onParentAbort = () => streamController.abort();
-    if (signal) signal.addEventListener('abort', onParentAbort);
-
-    let res;
-    try {
-      res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(requestBody),
-        signal: streamController.signal
-      });
-    } catch (fetchErr) {
-      clearTimeout(timer);
-      if (signal) signal.removeEventListener('abort', onParentAbort);
-      if (signal?.aborted) throw new Error('Request was cancelled.');
-      throw new Error(`Connection timeout: ${fetchErr.message}`);
-    }
-
-    clearTimeout(timer);
-    if (signal) signal.removeEventListener('abort', onParentAbort);
-
-    if (!res.ok) {
-      const errData = await res.json().catch(() => null);
-      const errMsg = (errData && errData.error && errData.error.message) || `HTTP ${res.status}`;
-      checkFatalGeminiError(res.status, errMsg);
-      throw new Error(errMsg);
-    }
-
-    if (!res.body) {
-      throw new Error('Response body stream is unavailable.');
-    }
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder('utf-8');
-    let buffer = '';
-    let emittedAny = false;
-
-    try {
-      while (true) {
-        if (signal?.aborted) {
-          reader.cancel();
-          break;
-        }
-
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop();
-
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (trimmed.startsWith('data:')) {
-            const jsonStr = trimmed.slice(5).trim();
-            if (!jsonStr || jsonStr === '[DONE]') continue;
-            try {
-              const parsed = JSON.parse(jsonStr);
-              if (parsed.error) {
-                checkFatalGeminiError(parsed.error.code || 400, parsed.error.message);
-                throw new Error(parsed.error.message || 'Stream candidate error');
-              }
-
-              if (parsed.promptFeedback?.blockReason) {
-                onChunk(`\n\n⚠️ Content blocked by Gemini safety policy: ${parsed.promptFeedback.blockReason}`);
-                emittedAny = true;
-                return true;
-              }
-
-              const chunk = parsed.candidates?.[0]?.content?.parts?.[0]?.text;
-              if (chunk) {
-                emittedAny = true;
-                onChunk(chunk);
-              }
-            } catch (err) {
-              if (err.message && !err.message.includes('JSON')) {
-                throw err;
-              }
-            }
-          }
-        }
-      }
-
-      if (buffer.trim().startsWith('data:')) {
-        const jsonStr = buffer.trim().slice(5).trim();
-        if (jsonStr && jsonStr !== '[DONE]') {
-          try {
-            const parsed = JSON.parse(jsonStr);
-            const chunk = parsed.candidates?.[0]?.content?.parts?.[0]?.text;
-            if (chunk) {
-              emittedAny = true;
-              onChunk(chunk);
-            }
-          } catch (e) {}
-        }
-      }
-    } finally {
-      reader.releaseLock();
-    }
-
-    if (emittedAny) {
-      chrome.storage.local.set({
-        workingGeminiModel: cleanName,
-        workingGeminiVersion: 'v1beta'
-      });
-      return true;
-    }
-
-    throw new Error(`Empty response from ${cleanName}`);
-  }
-
-  // Build candidate list prioritizing user preference, then working model, then gemini-3.8-flash
-  const { workingGeminiModel } = await chrome.storage.local.get(['workingGeminiModel']);
-
-  const normPref = normalizeGeminiModelName(preferredModel);
-  const normWorking = normalizeGeminiModelName(workingGeminiModel);
-
-  const candidateModels = [];
-  if (normPref && normPref !== 'auto') {
-    candidateModels.push(normPref);
-  }
-  if (normWorking && normWorking !== 'auto' && !candidateModels.includes(normWorking)) {
-    candidateModels.push(normWorking);
-  }
-  DEFAULT_GEMINI_CANDIDATES.forEach(m => {
-    if (!candidateModels.includes(m)) candidateModels.push(m);
-  });
-
-  // Try candidate models with Interactions API and legacy fallback
-  let lastError = null;
-  const modelsToAttempt = candidateModels.slice(0, 3);
-
-  for (const m of modelsToAttempt) {
-    if (signal?.aborted) break;
-
-    // 1. Try Interactions API stream
-    try {
-      await attemptInteractionsStream(m);
-      return true;
-    } catch (intErr) {
-      if (intErr.message && (intErr.message.includes('Invalid Google Gemini API key') || intErr.message.includes('rate limit reached') || intErr.message.includes('Permission denied'))) {
-        throw intErr;
-      }
-      console.warn(`Interactions stream with ${m} failed: ${intErr.message}. Trying legacy stream...`);
-
-      // 2. Try legacy streamGenerateContent
-      try {
-        await attemptLegacyStream(m);
-        return true;
-      } catch (err) {
-        lastError = err;
-        if (err.message && (err.message.includes('Invalid Google Gemini API key') || err.message.includes('rate limit reached') || err.message.includes('Permission denied'))) {
-          throw err;
-        }
-
-        // Self-healing: Check if Google provided a replacement model recommendation (e.g. models/gemini-3.8-flash)
-        const rec = extractRecommendedModel(err.message) || extractRecommendedModel(intErr.message);
-        if (rec && rec !== m) {
-          console.log(`Self-healing: Auto-switching from ${m} to ${rec}`);
-          chrome.storage.local.set({ workingGeminiModel: rec, geminiModel: rec });
-          try {
-            await attemptInteractionsStream(rec);
-            return true;
-          } catch (recErr) {
-            try {
-              await attemptLegacyStream(rec);
-              return true;
-            } catch (recErr2) {
-              console.warn(`Recommended model ${rec} attempt failed:`, recErr2.message);
-            }
-          }
-        }
-
-        console.warn(`Streaming with ${m} failed: ${err.message}. Trying next candidate...`);
-      }
-    }
-  }
-
-  // Non-streaming fallback: if SSE streaming dropped or failed, try standard generateContent
-  if (fallbackPromptText && !signal?.aborted) {
-    try {
-      const nonStreamRes = await callGeminiApi(cleanKey, fallbackPromptText, normPref);
-      if (nonStreamRes) {
-        onChunk(nonStreamRes);
-        return true;
-      }
-    } catch (nsErr) {
-      console.warn('Non-streaming fallback also failed:', nsErr.message);
-      if (nsErr.message && (nsErr.message.includes('Invalid Google Gemini API key') || nsErr.message.includes('rate limit reached') || nsErr.message.includes('Permission denied'))) {
-        throw nsErr;
-      }
-    }
-  }
-
-  throw lastError || new Error('Could not stream answer from Gemini. Check API key in Settings.');
-}
-
-// Vision Analysis using Gemini Multimodal (Interactions API with generateContent fallback)
-async function handleGeminiVision(prompt, base64Image) {
-  const { geminiApiKey, geminiModel, workingGeminiModel } = await chrome.storage.local.get(['geminiApiKey', 'geminiModel', 'workingGeminiModel']);
-
-  if (!geminiApiKey || !geminiApiKey.trim()) {
-    throw new Error('Please enter your free Google Gemini API key in Settings to analyze diagrams and formulas.');
-  }
-
-  const cleanKey = geminiApiKey.trim();
-  const cleanBase64 = base64Image.replace(/^data:image\/[a-z]+;base64,/, '');
-
-  const normPref = normalizeGeminiModelName(geminiModel);
-  const normWorking = normalizeGeminiModelName(workingGeminiModel);
-
-  const candidates = [];
-  if (normPref && normPref !== 'auto') candidates.push(normPref);
-  if (normWorking && normWorking !== 'auto' && !candidates.includes(normWorking)) candidates.push(normWorking);
-  DEFAULT_GEMINI_CANDIDATES.forEach(m => {
-    if (!candidates.includes(m)) candidates.push(m);
-  });
-
-  const visionPrompt = prompt || 'Analyze this technical diagram, chart, or mathematical formula. Break down its components, flow, meaning, and key concepts in clear, structured markdown:';
-
-  let lastError = null;
-  for (const model of candidates.slice(0, 3)) {
-    const cleanName = normalizeGeminiModelName(model);
-
-    // 1. Try Interactions API with multimodal input
-    try {
-      const interactionsUrl = `https://generativelanguage.googleapis.com/v1beta/interactions?key=${cleanKey}`;
-      const interactionsBody = {
-        model: cleanName,
-        input: [
-          { type: 'text', text: visionPrompt },
-          { type: 'image', mime_type: 'image/png', data: cleanBase64 }
-        ],
-        system_instruction: MONOCLE_SYSTEM_TEXT
-      };
-
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 12000);
-
-      const res = await fetch(interactionsUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(interactionsBody),
-        signal: ctrl.signal
-      }).finally(() => clearTimeout(timer));
-
-      const data = await res.json().catch(() => null);
-      if (res.ok) {
-        if (data?.output_text) {
-          chrome.storage.local.set({ workingGeminiModel: cleanName });
-          return data.output_text;
-        }
-        if (Array.isArray(data?.steps)) {
-          let combined = '';
-          for (const step of data.steps) {
-            if (Array.isArray(step.content)) {
-              for (const item of step.content) {
-                if (item.text) combined += item.text;
-              }
-            } else if (step.text) combined += step.text;
-          }
-          if (combined.trim()) {
-            chrome.storage.local.set({ workingGeminiModel: cleanName });
-            return combined;
-          }
-        }
-        if (data?.candidates?.[0]?.content?.parts?.[0]?.text) {
-          chrome.storage.local.set({ workingGeminiModel: cleanName });
-          return data.candidates[0].content.parts[0].text;
-        }
-      } else {
-        const errMsg = (data && data.error && data.error.message) || `HTTP ${res.status}`;
-        checkFatalGeminiError(res.status, errMsg);
-      }
-    } catch (intErr) {
-      if (intErr.message && (intErr.message.includes('Invalid Google Gemini API key') || intErr.message.includes('rate limit reached') || intErr.message.includes('Permission denied'))) {
-        throw intErr;
-      }
-      console.warn(`Interactions vision with ${cleanName} failed: ${intErr.message}. Trying legacy vision...`);
-    }
-
-    // 2. Fallback: Legacy generateContent
-    try {
-      const payload = {
-        contents: [
-          {
-            parts: [
-              {
-                inlineData: {
-                  mimeType: 'image/png',
-                  data: cleanBase64
-                }
-              },
-              {
-                text: visionPrompt
-              }
-            ]
-          }
-        ],
-        generationConfig: {
-          maxOutputTokens: 2048
-        }
-      };
-
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${cleanName}:generateContent?key=${cleanKey}`;
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 12000);
-
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+      const timer = setTimeout(() => ctrl.abort(), 10000);
+      const res = await fetch(`https://generativelanguage.googleapis.com/${ver}/models`, {
+        method: 'GET',
+        headers: { 'x-goog-api-key': cleanKey },
         signal: ctrl.signal
       }).finally(() => clearTimeout(timer));
 
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        const errMsg = (data && data.error && data.error.message) || `HTTP ${res.status}`;
-        checkFatalGeminiError(res.status, errMsg);
+        const errMsg = data?.error?.message || `HTTP ${res.status}`;
+        lastFetchError = errMsg;
+        classifyGeminiHttpError(res.status, errMsg); // throws immediately on invalid key / 403 permission denied
+        continue;
+      }
 
-        const rec = extractRecommendedModel(errMsg);
-        if (rec && rec !== cleanName) {
-          chrome.storage.local.set({ workingGeminiModel: rec, geminiModel: rec });
-          const retryRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${rec}:generateContent?key=${cleanKey}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-          });
-          const retryData = await retryRes.json().catch(() => null);
-          if (retryData?.candidates?.[0]?.content?.parts?.[0]?.text) {
-            return retryData.candidates[0].content.parts[0].text;
-          }
+      if (data && Array.isArray(data.models)) {
+        const usable = data.models
+          .filter((m) => {
+            const methods = m.supportedGenerationMethods || [];
+            const name = (m.name || '').replace(/^models\//, '');
+            if (!isUsableTextChatModel(name)) return false;
+            return methods.includes('generateContent') || name.includes('gemini-3.8') || name.includes('gemini-4');
+          })
+          .map((m) => m.name.replace(/^models\//, ''))
+          .sort((a, b) => rankGeminiModel(b) - rankGeminiModel(a));
+
+        const unique = [...new Set(usable)];
+        if (unique.length > 0) {
+          const result = { models: unique, version: ver, keyTag, timestamp: Date.now() };
+          memoryModelCache = result;
+          chrome.storage.local.set({ discoveredModelsCache: result });
+          return result;
         }
-        throw new Error(errMsg);
-      }
-
-      if (data?.candidates && data.candidates[0]?.content?.parts?.[0]?.text) {
-        chrome.storage.local.set({ workingGeminiModel: cleanName });
-        return data.candidates[0].content.parts[0].text;
-      }
-      if (data?.error) {
-        checkFatalGeminiError(data.error.code || 400, data.error.message);
-        throw new Error(data.error.message);
-      }
-    } catch (err) {
-      lastError = err;
-      if (err.message && (err.message.includes('Invalid Google Gemini API key') || err.message.includes('rate limit reached') || err.message.includes('Permission denied'))) {
-        throw err;
-      }
-    }
-  }
-
-  throw lastError || new Error('Failed to analyze diagram with Gemini Vision.');
-}
-
-// Test connection and retrieve authorized models
-async function testGeminiKey(apiKey) {
-  const cleanKey = (apiKey || '').trim();
-  if (!cleanKey) throw new Error('Please enter an API key.');
-
-  function rankModel(name) {
-    const l = name.toLowerCase();
-    if (l.includes('3.8-flash')) return 100;
-    if (l.includes('3-flash')) return 90;
-    if (l.includes('3')) return 85;
-    if (l.includes('flash')) return 60;
-    return 10;
-  }
-
-  for (const ver of ['v1beta', 'v1']) {
-    try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 8000);
-      const res = await fetch(`https://generativelanguage.googleapis.com/${ver}/models?key=${cleanKey}`, { signal: ctrl.signal })
-        .finally(() => clearTimeout(timer));
-
-      const data = await res.json();
-      if (data.error) {
-        checkFatalGeminiError(data.error.code || 400, data.error.message);
-        throw new Error(data.error.message || `Code ${data.error.code}`);
-      }
-      if (data.models && Array.isArray(data.models)) {
-        const genModels = data.models
-          .filter(m => m.supportedGenerationMethods && m.supportedGenerationMethods.includes('generateContent'))
-          .map(m => m.name.replace(/^models\//, ''))
-          .filter(name => !name.includes('embedding') && !name.includes('aqa') && !name.includes('imagen'))
-          .filter(name => !name.includes('2.5') && !name.includes('2.0') && !name.includes('1.5') && !name.includes('pro'));
-
-        if (!genModels.includes('gemini-3.8-flash')) {
-          genModels.unshift('gemini-3.8-flash');
-        }
-        if (!genModels.includes('gemini-3-flash')) {
-          genModels.push('gemini-3-flash');
-        }
-
-        genModels.sort((a, b) => rankModel(b) - rankModel(a));
-        return { models: genModels, version: ver };
       }
     } catch (e) {
-      if (e.message && !e.message.includes('fetch') && !e.message.includes('timeout')) throw e;
+      if (e.isFatalAuthError) throw e;
+      lastFetchError = e.message || lastFetchError;
     }
   }
-  throw new Error('Could not connect to Google Generative Language service.');
+
+  return { models: [], version: 'v1beta', lastError: lastFetchError };
 }
 
-// Handle Free Gemini API or Local/Smart fallback
-async function handleGeminiExplanation(userPrompt, selectedText) {
-  const { geminiApiKey, geminiModel, customEndpoint, selectedEngine } = await chrome.storage.local.get([
-    'geminiApiKey',
-    'geminiModel',
-    'customEndpoint',
-    'selectedEngine'
-  ]);
+// Classify HTTP errors accurately
+function classifyGeminiHttpError(status, errMessage) {
+  const msg = (errMessage || '').toLowerCase();
 
-  const fullPrompt = `${userPrompt || 'Explain this text simply and clearly in 2 to 3 concise bullet points or a brief paragraph'}:\n\n"${selectedText}"`;
-
-  // 1. If user provided a free Gemini API key
-  if (geminiApiKey && geminiApiKey.trim()) {
-    return await callGeminiApi(geminiApiKey.trim(), fullPrompt, geminiModel);
+  // Fatal authentication / project key errors (fail fast, don't retry across models)
+  if (
+    status === 401 ||
+    (status === 400 && (msg.includes('api_key_invalid') || msg.includes('api key not valid') || msg.includes('invalid api key') || msg.includes('api key expired')))
+  ) {
+    const err = new Error('Invalid or expired Google Gemini API key. Open ⚙️ Settings to update your key.');
+    err.isFatalAuthError = true;
+    throw err;
   }
 
-  // 2. If user configured a custom local endpoint (e.g. Ollama or Localhost)
-  if (customEndpoint && customEndpoint.trim() && selectedEngine === 'custom') {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 10000);
-    try {
-      const response = await fetch(customEndpoint.trim(), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: fullPrompt, text: selectedText }),
-        signal: ctrl.signal
-      });
-      const data = await response.json();
-      return data.response || data.text || data.message || JSON.stringify(data);
-    } finally {
-      clearTimeout(timer);
-    }
+  if (status === 403 && (msg.includes('permission_denied') || msg.includes('api has not been used') || msg.includes('not enabled') || msg.includes('referer') || msg.includes('ip address'))) {
+    const err = new Error(`Google API Permission Denied: ${errMessage}`);
+    err.isFatalAuthError = true;
+    throw err;
   }
 
-  // 3. Fallback preview when no API key is yet configured
-  return generateQuickSmartAnalysis(selectedText, userPrompt);
+  const err = new Error(errMessage || `HTTP ${status}`);
+  err.status = status;
+  err.isRateLimit = status === 429 || msg.includes('resource_exhausted') || msg.includes('quota') || msg.includes('rate limit');
+  err.isModelUnavailable =
+    status === 404 ||
+    msg.includes('not found') ||
+    msg.includes('no longer available') ||
+    msg.includes('not available') ||
+    msg.includes('not supported') ||
+    msg.includes('deprecated');
+  err.isSchemaArgError =
+    status === 400 &&
+    !err.isFatalAuthError &&
+    (msg.includes('thinking') || msg.includes('system_instruction') || msg.includes('systeminstruction') || msg.includes('developer instruction') || msg.includes('generation_config') || msg.includes('unknown name'));
+  return err;
 }
 
-// High-speed, resilient Non-Streaming Gemini API Caller (Interactions API with generateContent fallback)
-async function callGeminiApi(apiKey, fullPrompt, preferredModel) {
-  const cleanKey = (apiKey || '').trim();
-  if (!cleanKey) throw new Error('Please enter an API key in Settings.');
-
-  // 1. Primary: Interactions API
-  async function attemptInteractions(modelName) {
-    const cleanName = normalizeGeminiModelName(modelName);
-    const url = `https://generativelanguage.googleapis.com/v1beta/interactions?key=${cleanKey}`;
-    const requestBody = {
-      model: cleanName,
-      input: fullPrompt,
-      system_instruction: MONOCLE_SYSTEM_TEXT
-    };
-
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 12000);
-
-    let res;
-    try {
-      res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(requestBody),
-        signal: ctrl.signal
-      });
-    } finally {
-      clearTimeout(timer);
-    }
-
-    const data = await res.json().catch(() => null);
-    if (!res.ok) {
-      const errMsg = (data && data.error && data.error.message) || `HTTP ${res.status}`;
-      checkFatalGeminiError(res.status, errMsg);
-      throw new Error(errMsg);
-    }
-
-    if (data?.output_text) {
-      chrome.storage.local.set({ workingGeminiModel: cleanName });
-      return data.output_text;
-    }
-
-    if (Array.isArray(data?.steps)) {
-      let combined = '';
-      for (const step of data.steps) {
-        if (Array.isArray(step.content)) {
-          for (const item of step.content) {
-            if (item.text) combined += item.text;
-          }
-        } else if (step.text) {
-          combined += step.text;
-        }
-      }
-      if (combined.trim()) {
-        chrome.storage.local.set({ workingGeminiModel: cleanName });
-        return combined;
-      }
-    }
-
-    if (data?.candidates?.[0]?.content?.parts?.[0]?.text) {
-      chrome.storage.local.set({ workingGeminiModel: cleanName });
-      return data.candidates[0].content.parts[0].text;
-    }
-
-    throw new Error(`Empty response from ${cleanName} interactions`);
-  }
-
-  // 2. Secondary: generateContent fallback
-  async function attemptGenerate(modelName) {
-    const cleanName = normalizeGeminiModelName(modelName);
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${cleanName}:generateContent?key=${cleanKey}`;
-
-    const requestBody = {
-      contents: [{ parts: [{ text: fullPrompt }] }],
-      systemInstruction: MONOCLE_SYSTEM_INSTRUCTION,
-      generationConfig: {
-        maxOutputTokens: 4096
-      }
-    };
-
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 12000);
-
-    let res;
-    try {
-      res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(requestBody),
-        signal: ctrl.signal
-      });
-    } finally {
-      clearTimeout(timer);
-    }
-
-    const data = await res.json().catch(() => null);
-
-    if (!res.ok) {
-      const errMsg = (data && data.error && data.error.message) || `HTTP ${res.status}`;
-      checkFatalGeminiError(res.status, errMsg);
-      throw new Error(errMsg);
-    }
-
-    if (data?.candidates && data.candidates[0]?.content?.parts?.[0]?.text) {
-      chrome.storage.local.set({ workingGeminiModel: cleanName });
-      return data.candidates[0].content.parts[0].text;
-    }
-
-    if (data?.promptFeedback?.blockReason) {
-      return `⚠️ Content was blocked by Gemini safety policy: ${data.promptFeedback.blockReason}`;
-    }
-
-    if (data?.error) {
-      checkFatalGeminiError(data.error.code || 400, data.error.message);
-      throw new Error(data.error.message || `Error calling ${modelName}`);
-    }
-
-    throw new Error(`Empty response from ${modelName}`);
-  }
-
+// Build request candidate queue from user choice + live model discovery
+async function getOrderedCandidateModels(apiKey, preferredModel) {
   const { workingGeminiModel } = await chrome.storage.local.get(['workingGeminiModel']);
-
   const normPref = normalizeGeminiModelName(preferredModel);
   const normWorking = normalizeGeminiModelName(workingGeminiModel);
 
   const candidates = [];
-  if (normPref && normPref !== 'auto') candidates.push(normPref);
-  if (normWorking && normWorking !== 'auto' && !candidates.includes(normWorking)) candidates.push(normWorking);
-  DEFAULT_GEMINI_CANDIDATES.forEach(m => {
-    if (!candidates.includes(m)) candidates.push(m);
-  });
+  const add = (m) => {
+    if (m && m !== 'auto' && !candidates.includes(m)) candidates.push(m);
+  };
 
-  let lastError = null;
-  for (const m of candidates.slice(0, 3)) {
-    // Try Interactions API first
+  if (normPref && normPref !== 'auto') add(normPref);
+  if (normWorking && normWorking !== 'auto') add(normWorking);
+
+  // Discover live models authorized on this specific API key
+  try {
+    const discovered = await discoverLiveModels(apiKey, false);
+    if (discovered.models && discovered.models.length > 0) {
+      discovered.models.slice(0, 6).forEach(add);
+    }
+  } catch (e) {
+    if (e.isFatalAuthError) throw e;
+  }
+
+  DEFAULT_GEMINI_CANDIDATES.forEach(add);
+  return candidates;
+}
+
+function supportsThinkingLevelParam(modelName) {
+  const l = (modelName || '').toLowerCase();
+  return l.includes('gemini-3') || l.includes('gemini-4');
+}
+
+function supportsSystemInstruction(modelName) {
+  return !(modelName || '').toLowerCase().startsWith('gemma');
+}
+
+// Fetch wrapper with timeout & signal linking
+async function fetchWithTimeout(url, options, timeoutMs, parentSignal) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s`)), timeoutMs);
+  const onParentAbort = () => ctrl.abort(new Error('Request cancelled'));
+  if (parentSignal) {
+    if (parentSignal.aborted) {
+      clearTimeout(timer);
+      throw new Error('Request cancelled');
+    }
+    parentSignal.addEventListener('abort', onParentAbort, { once: true });
+  }
+
+  try {
+    return await fetch(url, { ...options, signal: ctrl.signal });
+  } catch (err) {
+    if (parentSignal?.aborted) throw new Error('Request cancelled');
+    throw new Error(err?.message || 'Network error reaching Google Gemini API');
+  } finally {
+    clearTimeout(timer);
+    if (parentSignal) parentSignal.removeEventListener('abort', onParentAbort);
+  }
+}
+
+// SSE stream reader for :streamGenerateContent?alt=sse
+async function attemptGenerateContentStream(apiKey, modelName, contents, thinkingLevel, onChunk, signal, stripConfig = false) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:streamGenerateContent?alt=sse`;
+  const generationConfig = { maxOutputTokens: 8192 };
+
+  if (!stripConfig && supportsThinkingLevelParam(modelName) && thinkingLevel) {
+    const normalizedLevel = thinkingLevel === 'MEDIUM' || thinkingLevel === 'HIGH' ? thinkingLevel : 'LOW';
+    generationConfig.thinkingConfig = { thinkingLevel: normalizedLevel };
+  }
+
+  const body = {
+    contents,
+    generationConfig
+  };
+  if (!stripConfig && supportsSystemInstruction(modelName)) {
+    body.systemInstruction = MONOCLE_SYSTEM_INSTRUCTION;
+  }
+
+  const res = await fetchWithTimeout(
+    url,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey
+      },
+      body: JSON.stringify(body)
+    },
+    25000,
+    signal
+  );
+
+  if (!res.ok) {
+    const errData = await res.json().catch(() => null);
+    const errMsg = errData?.error?.message || `HTTP ${res.status}`;
+    const classified = classifyGeminiHttpError(res.status, errMsg);
+    if (!stripConfig && classified.isSchemaArgError) {
+      return await attemptGenerateContentStream(apiKey, modelName, contents, thinkingLevel, onChunk, signal, true);
+    }
+    throw classified;
+  }
+
+  if (!res.body) throw new Error('Response stream body is unavailable.');
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  let emittedAny = false;
+  let lastFinishReason = '';
+
+  const processLine = (line) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) return;
+    const jsonStr = trimmed.slice(5).trim();
+    if (!jsonStr || jsonStr === '[DONE]') return;
+
+    let parsed;
     try {
-      return await attemptInteractions(m);
-    } catch (intErr) {
-      if (intErr.message && (intErr.message.includes('Invalid Google Gemini API key') || intErr.message.includes('rate limit reached') || intErr.message.includes('Permission denied'))) {
-        throw intErr;
+      parsed = JSON.parse(jsonStr);
+    } catch {
+      return;
+    }
+
+    if (parsed.error) {
+      throw classifyGeminiHttpError(parsed.error.code || 400, parsed.error.message);
+    }
+    if (parsed.promptFeedback?.blockReason) {
+      onChunk(`\n\n⚠️ Blocked by Gemini safety filter (${parsed.promptFeedback.blockReason}).`);
+      emittedAny = true;
+      return;
+    }
+
+    const cand = parsed.candidates?.[0];
+    if (cand?.finishReason) lastFinishReason = cand.finishReason;
+
+    const chunk = extractPartsText(cand?.content?.parts);
+    if (chunk) {
+      emittedAny = true;
+      onChunk(chunk);
+    }
+  };
+
+  try {
+    while (true) {
+      if (signal?.aborted) {
+        await reader.cancel().catch(() => {});
+        throw new Error('Request cancelled');
       }
-      console.warn(`Interactions call with ${m} failed: ${intErr.message}. Trying legacy generateContent...`);
 
-      // Try generateContent
+      // Per-chunk idle guard (35s max between chunks)
+      let readTimer;
+      const readPromise = reader.read();
+      const timeoutPromise = new Promise((_, reject) => {
+        readTimer = setTimeout(() => reject(new Error(`Stream stalled waiting for ${modelName}`)), 35000);
+      });
+
+      let result;
       try {
-        return await attemptGenerate(m);
-      } catch (e) {
-        lastError = e;
-        if (e.message && (e.message.includes('Invalid Google Gemini API key') || e.message.includes('rate limit reached') || e.message.includes('Permission denied'))) {
-          throw e;
-        }
+        result = await Promise.race([readPromise, timeoutPromise]);
+      } finally {
+        clearTimeout(readTimer);
+      }
 
-        // Self-healing check
-        const rec = extractRecommendedModel(e.message) || extractRecommendedModel(intErr.message);
-        if (rec && rec !== m) {
-          chrome.storage.local.set({ workingGeminiModel: rec, geminiModel: rec });
-          try {
-            return await attemptInteractions(rec);
-          } catch (recErr) {
-            try {
-              return await attemptGenerate(rec);
-            } catch (recErr2) {}
+      const { done, value } = result;
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() || '';
+      for (const line of lines) {
+        processLine(line);
+      }
+    }
+
+    if (buffer.trim()) processLine(buffer);
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch (e) {}
+  }
+
+  if (emittedAny) {
+    chrome.storage.local.set({ workingGeminiModel: modelName, workingGeminiVersion: 'generateContent' });
+    return true;
+  }
+
+  if (lastFinishReason && lastFinishReason !== 'STOP') {
+    throw new Error(`Model ${modelName} stopped without text (reason: ${lastFinishReason})`);
+  }
+  throw new Error(`Empty stream response from ${modelName}`);
+}
+
+// SSE stream reader for /v1beta/interactions
+async function attemptInteractionsStream(apiKey, modelName, promptText, imageBase64, thinkingLevel, onChunk, signal, stripConfig = false) {
+  const url = 'https://generativelanguage.googleapis.com/v1beta/interactions';
+
+  const inputPayload = imageBase64
+    ? [
+        { type: 'text', text: promptText },
+        { type: 'image', mime_type: 'image/png', data: imageBase64 }
+      ]
+    : promptText;
+
+  const body = {
+    model: modelName,
+    input: inputPayload,
+    stream: true
+  };
+
+  if (!stripConfig) {
+    if (supportsSystemInstruction(modelName)) {
+      body.system_instruction = MONOCLE_SYSTEM_TEXT;
+    }
+    const genCfg = { max_output_tokens: 8192 };
+    if (supportsThinkingLevelParam(modelName) && thinkingLevel) {
+      genCfg.thinking_level = (thinkingLevel === 'MEDIUM' || thinkingLevel === 'HIGH' ? thinkingLevel : 'LOW').toLowerCase();
+    }
+    body.generation_config = genCfg;
+  }
+
+  const res = await fetchWithTimeout(
+    url,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey
+      },
+      body: JSON.stringify(body)
+    },
+    25000,
+    signal
+  );
+
+  if (!res.ok) {
+    const errData = await res.json().catch(() => null);
+    const errMsg = errData?.error?.message || `HTTP ${res.status}`;
+    const classified = classifyGeminiHttpError(res.status, errMsg);
+    if (!stripConfig && classified.isSchemaArgError) {
+      return await attemptInteractionsStream(apiKey, modelName, promptText, imageBase64, thinkingLevel, onChunk, signal, true);
+    }
+    throw classified;
+  }
+
+  if (!res.body) throw new Error('Response stream body is unavailable.');
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  let emittedAny = false;
+
+  const processLine = (line) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) return;
+    const jsonStr = trimmed.slice(5).trim();
+    if (!jsonStr || jsonStr === '[DONE]') return;
+
+    let parsed;
+    try {
+      parsed = JSON.parse(jsonStr);
+    } catch {
+      return;
+    }
+
+    if (parsed.error) {
+      throw classifyGeminiHttpError(parsed.error.code || 400, parsed.error.message);
+    }
+    if (parsed.event_type === 'interaction.error') {
+      throw new Error(parsed.error?.message || parsed.message || 'Interaction stream error');
+    }
+
+    let chunk = '';
+    if (parsed.delta) {
+      const d = parsed.delta;
+      // Do not mix internal thought/reasoning tokens into output
+      if (d.type !== 'thought' && d.type !== 'thought_summary' && d.type !== 'thought_signature') {
+        if (typeof d === 'string') {
+          chunk = d;
+        } else if (typeof d.text === 'string') {
+          chunk = d.text;
+        } else if (typeof d.content === 'string') {
+          chunk = d.content;
+        } else if (d.content && typeof d.content.text === 'string') {
+          chunk = d.content.text;
+        } else if (Array.isArray(d.parts)) {
+          chunk = extractPartsText(d.parts);
+        }
+      }
+    } else if (!emittedAny && (parsed.event_type === 'interaction.completed' || parsed.event_type === 'interaction.complete' || parsed.outputs || parsed.interaction)) {
+      chunk = extractInteractionsText(parsed.interaction || parsed);
+    } else if (parsed.candidates) {
+      chunk = extractPartsText(parsed.candidates?.[0]?.content?.parts);
+    }
+
+    if (chunk) {
+      emittedAny = true;
+      onChunk(chunk);
+    }
+  };
+
+  try {
+    while (true) {
+      if (signal?.aborted) {
+        await reader.cancel().catch(() => {});
+        throw new Error('Request cancelled');
+      }
+      let readTimer;
+      const readPromise = reader.read();
+      const timeoutPromise = new Promise((_, reject) => {
+        readTimer = setTimeout(() => reject(new Error(`Interactions stream stalled for ${modelName}`)), 35000);
+      });
+      let result;
+      try {
+        result = await Promise.race([readPromise, timeoutPromise]);
+      } finally {
+        clearTimeout(readTimer);
+      }
+      const { done, value } = result;
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() || '';
+      for (const line of lines) processLine(line);
+    }
+    if (buffer.trim()) processLine(buffer);
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch (e) {}
+  }
+
+  if (emittedAny) {
+    chrome.storage.local.set({ workingGeminiModel: modelName, workingGeminiVersion: 'interactions' });
+    return true;
+  }
+
+  throw new Error(`Empty response from ${modelName} interactions`);
+}
+
+// Unified streaming coordinator with fast fallback and live re-discovery
+async function executeGeminiStream(apiKey, { contents, promptText, imageBase64, preferredModel, thinkingLevel, onChunk, signal }) {
+  let candidates = await getOrderedCandidateModels(apiKey, preferredModel);
+  const errors = [];
+  let refreshedDiscovery = false;
+  const attempted = new Set();
+
+  for (let i = 0; i < candidates.length && attempted.size < 4; i++) {
+    if (signal?.aborted) throw new Error('Request cancelled');
+    const model = candidates[i];
+    if (attempted.has(model)) continue;
+    attempted.add(model);
+
+    // 1. Primary: Stateless SSE streamGenerateContent (fastest, zero server session overhead)
+    try {
+      await attemptGenerateContentStream(apiKey, model, contents, thinkingLevel, onChunk, signal);
+      return true;
+    } catch (genErr) {
+      if (genErr.isFatalAuthError || signal?.aborted) throw genErr;
+      errors.push(`${model} (stream): ${genErr.message}`);
+      console.warn(`[Monocle] streamGenerateContent failed for ${model}:`, genErr.message);
+
+      // Check if error points to a replacement model
+      const recommended = extractRecommendedModel(genErr.message);
+      if (recommended && !attempted.has(recommended)) {
+        candidates.splice(i + 1, 0, recommended);
+      }
+
+      // 2. Fallback to Interactions API stream only when model endpoint rejected or returned schema/not-supported
+      if (genErr.isModelUnavailable || genErr.message.includes('Empty') || genErr.message.includes('Interactions')) {
+        try {
+          await attemptInteractionsStream(apiKey, model, promptText, imageBase64, thinkingLevel, onChunk, signal);
+          return true;
+        } catch (intErr) {
+          if (intErr.isFatalAuthError || signal?.aborted) throw intErr;
+          errors.push(`${model} (interactions): ${intErr.message}`);
+          console.warn(`[Monocle] interactions stream failed for ${model}:`, intErr.message);
+        }
+      }
+
+      // Refresh live models cache once if cached candidate wasn't found
+      if (genErr.isModelUnavailable && !refreshedDiscovery) {
+        refreshedDiscovery = true;
+        try {
+          const live = await discoverLiveModels(apiKey, true);
+          for (const m of live.models) {
+            if (!attempted.has(m) && !candidates.includes(m)) {
+              candidates.push(m);
+            }
           }
+        } catch (discErr) {
+          if (discErr.isFatalAuthError) throw discErr;
         }
       }
     }
   }
 
-  throw lastError || new Error('Could not get answer from Gemini. Check API key in Settings.');
+  // Last-ditch non-streaming single attempt on top candidate if stream failed mid-flight
+  if (!signal?.aborted && candidates.length > 0) {
+    try {
+      const text = await callGeminiNonStreaming(apiKey, contents, promptText, imageBase64, candidates[0], thinkingLevel);
+      if (text) {
+        onChunk(text);
+        return true;
+      }
+    } catch (nsErr) {
+      if (nsErr.isFatalAuthError) throw nsErr;
+      errors.push(`Fallback sync: ${nsErr.message}`);
+    }
+  }
+
+  throw new Error(formatFriendlyApiError(errors));
 }
 
-// Fallback intelligent parser when user hasn't added an API key yet
+function formatFriendlyApiError(errors) {
+  if (!errors || errors.length === 0) {
+    return 'Could not reach Google Gemini API. Verify your API key in ⚙️ Settings.';
+  }
+  const allRateLimited = errors.every((e) => /429|quota|rate limit|resource_exhausted/i.test(e));
+  if (allRateLimited) {
+    return 'Gemini API free-tier quota limit reached (HTTP 429). Wait a minute or switch to ChatGPT / Claude in the side panel tabs.';
+  }
+  const primaryError = errors[0];
+  return `Gemini API failed (${primaryError}). Check ⚙️ Settings → 🔍 Test Key to auto-select an active model.`;
+}
+
+// Non-streaming generateContent helper
+async function attemptGenerateContentSync(apiKey, modelName, contents, thinkingLevel, stripConfig = false) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
+  const generationConfig = { maxOutputTokens: 8192 };
+
+  if (!stripConfig && supportsThinkingLevelParam(modelName) && thinkingLevel) {
+    const normalizedLevel = thinkingLevel === 'MEDIUM' || thinkingLevel === 'HIGH' ? thinkingLevel : 'LOW';
+    generationConfig.thinkingConfig = { thinkingLevel: normalizedLevel };
+  }
+
+  const body = { contents, generationConfig };
+  if (!stripConfig && supportsSystemInstruction(modelName)) {
+    body.systemInstruction = MONOCLE_SYSTEM_INSTRUCTION;
+  }
+
+  const res = await fetchWithTimeout(
+    url,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey
+      },
+      body: JSON.stringify(body)
+    },
+    25000
+  );
+
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const errMsg = data?.error?.message || `HTTP ${res.status}`;
+    const classified = classifyGeminiHttpError(res.status, errMsg);
+    if (!stripConfig && classified.isSchemaArgError) {
+      return await attemptGenerateContentSync(apiKey, modelName, contents, thinkingLevel, true);
+    }
+    throw classified;
+  }
+
+  if (data?.promptFeedback?.blockReason) {
+    return `⚠️ Blocked by Gemini safety policy: ${data.promptFeedback.blockReason}`;
+  }
+
+  const text = extractPartsText(data?.candidates?.[0]?.content?.parts);
+  if (text) {
+    chrome.storage.local.set({ workingGeminiModel: modelName, workingGeminiVersion: 'generateContent' });
+    return text;
+  }
+
+  if (data?.error) throw classifyGeminiHttpError(data.error.code || 400, data.error.message);
+  throw new Error(`Empty response from ${modelName}`);
+}
+
+// Non-streaming Interactions API helper
+async function attemptInteractionsSync(apiKey, modelName, promptText, imageBase64, thinkingLevel, stripConfig = false) {
+  const url = 'https://generativelanguage.googleapis.com/v1beta/interactions';
+  const inputPayload = imageBase64
+    ? [
+        { type: 'text', text: promptText },
+        { type: 'image', mime_type: 'image/png', data: imageBase64 }
+      ]
+    : promptText;
+
+  const body = {
+    model: modelName,
+    input: inputPayload
+  };
+
+  if (!stripConfig) {
+    if (supportsSystemInstruction(modelName)) body.system_instruction = MONOCLE_SYSTEM_TEXT;
+    const genCfg = { max_output_tokens: 8192 };
+    if (supportsThinkingLevelParam(modelName) && thinkingLevel) {
+      genCfg.thinking_level = (thinkingLevel === 'MEDIUM' || thinkingLevel === 'HIGH' ? thinkingLevel : 'LOW').toLowerCase();
+    }
+    body.generation_config = genCfg;
+  }
+
+  const res = await fetchWithTimeout(
+    url,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey
+      },
+      body: JSON.stringify(body)
+    },
+    25000
+  );
+
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const errMsg = data?.error?.message || `HTTP ${res.status}`;
+    const classified = classifyGeminiHttpError(res.status, errMsg);
+    if (!stripConfig && classified.isSchemaArgError) {
+      return await attemptInteractionsSync(apiKey, modelName, promptText, imageBase64, thinkingLevel, true);
+    }
+    throw classified;
+  }
+
+  const text = extractInteractionsText(data);
+  if (text) {
+    chrome.storage.local.set({ workingGeminiModel: modelName, workingGeminiVersion: 'interactions' });
+    return text;
+  }
+
+  throw new Error(`Empty response from ${modelName} interactions`);
+}
+
+async function callGeminiNonStreaming(apiKey, contents, promptText, imageBase64, preferredModel, thinkingLevel) {
+  const candidates = await getOrderedCandidateModels(apiKey, preferredModel);
+  const errors = [];
+
+  for (const model of candidates.slice(0, 3)) {
+    try {
+      return await attemptGenerateContentSync(apiKey, model, contents, thinkingLevel);
+    } catch (e1) {
+      if (e1.isFatalAuthError) throw e1;
+      errors.push(`${model}: ${e1.message}`);
+      if (e1.isModelUnavailable || e1.message.includes('Empty')) {
+        try {
+          return await attemptInteractionsSync(apiKey, model, promptText, imageBase64, thinkingLevel);
+        } catch (e2) {
+          if (e2.isFatalAuthError) throw e2;
+          errors.push(`${model} (interactions): ${e2.message}`);
+        }
+      }
+    }
+  }
+
+  throw new Error(formatFriendlyApiError(errors));
+}
+
+// Vision non-streaming handler (fallback when stream port unavailable)
+async function handleGeminiVision(prompt, base64Image) {
+  const { geminiApiKey, geminiModel, thinkingLevel } = await chrome.storage.local.get(['geminiApiKey', 'geminiModel', 'thinkingLevel']);
+  if (!geminiApiKey || !geminiApiKey.trim()) {
+    throw new Error('Please enter your free Google Gemini API key in ⚙️ Settings to analyze diagrams and formulas.');
+  }
+  const cleanKey = geminiApiKey.trim();
+  const cleanBase64 = base64Image.replace(/^data:image\/[a-z]+;base64,/, '');
+  const visionPrompt =
+    prompt ||
+    'Analyze this technical diagram, chart, or mathematical formula. Break down its components, flow, meaning, and key concepts in clear, structured markdown:';
+
+  const contents = [
+    {
+      role: 'user',
+      parts: [
+        { inlineData: { mimeType: 'image/png', data: cleanBase64 } },
+        { text: visionPrompt }
+      ]
+    }
+  ];
+
+  return await callGeminiNonStreaming(cleanKey, contents, visionPrompt, cleanBase64, geminiModel, (thinkingLevel || 'LOW').toUpperCase());
+}
+
+// Text non-streaming handler (fallback when stream port disconnects before chunks)
+async function handleGeminiExplanation(userPrompt, selectedText, history = []) {
+  const { geminiApiKey, geminiModel, thinkingLevel, customEndpoint, lastEngine, defaultEngine, selectedEngine } = await chrome.storage.local.get([
+    'geminiApiKey',
+    'geminiModel',
+    'thinkingLevel',
+    'customEndpoint',
+    'lastEngine',
+    'defaultEngine',
+    'selectedEngine'
+  ]);
+
+  let fullPrompt = '';
+  if (userPrompt && selectedText && userPrompt.includes(selectedText)) {
+    fullPrompt = userPrompt;
+  } else if (userPrompt && selectedText) {
+    fullPrompt = `${userPrompt}\n\nSelected text:\n"""\n${selectedText}\n"""`;
+  } else {
+    fullPrompt = userPrompt || selectedText || 'Explain this clearly:';
+  }
+
+  if (geminiApiKey && geminiApiKey.trim()) {
+    const contents = [];
+    if (Array.isArray(history)) {
+      for (const turn of history.slice(-8)) {
+        if (turn && turn.text && (turn.role === 'user' || turn.role === 'model')) {
+          contents.push({ role: turn.role, parts: [{ text: turn.text }] });
+        }
+      }
+    }
+    contents.push({ role: 'user', parts: [{ text: fullPrompt }] });
+    return await callGeminiNonStreaming(geminiApiKey.trim(), contents, fullPrompt, null, geminiModel, (thinkingLevel || 'LOW').toUpperCase());
+  }
+
+  const isCustomPreferred =
+    customEndpoint &&
+    customEndpoint.trim() &&
+    (selectedEngine === 'custom' || lastEngine === 'custom' || defaultEngine === 'custom' || customEndpoint.includes(':11434') || customEndpoint.includes('/v1/chat/completions') || customEndpoint.includes('/api/'));
+
+  if (isCustomPreferred) {
+    return await callCustomEndpoint(customEndpoint.trim(), fullPrompt, selectedText || '');
+  }
+
+  return generateQuickSmartAnalysis(selectedText, userPrompt);
+}
+
+// Supports Ollama (/api/generate, /api/chat), OpenAI-compatible (/v1/chat/completions), and generic JSON endpoints
+async function callCustomEndpoint(endpointUrl, fullPrompt, rawText, signal) {
+  let bodyPayload;
+  if (endpointUrl.includes('/v1/chat/completions')) {
+    bodyPayload = {
+      model: 'local-model',
+      messages: [
+        { role: 'system', content: MONOCLE_SYSTEM_TEXT },
+        { role: 'user', content: fullPrompt }
+      ],
+      stream: false
+    };
+  } else if (endpointUrl.includes('/api/chat')) {
+    bodyPayload = {
+      model: 'llama3.2',
+      messages: [{ role: 'user', content: fullPrompt }],
+      stream: false
+    };
+  } else if (endpointUrl.includes('/api/generate')) {
+    bodyPayload = {
+      model: 'llama3.2',
+      prompt: fullPrompt,
+      stream: false
+    };
+  } else {
+    bodyPayload = { prompt: fullPrompt, text: rawText };
+  }
+
+  const res = await fetchWithTimeout(
+    endpointUrl,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(bodyPayload)
+    },
+    25000,
+    signal
+  );
+
+  if (!res.ok) {
+    throw new Error(`Custom endpoint error: HTTP ${res.status}`);
+  }
+
+  const data = await res.json();
+  return (
+    data?.choices?.[0]?.message?.content ||
+    data?.message?.content ||
+    data?.response ||
+    data?.text ||
+    JSON.stringify(data)
+  );
+}
+
+// Full Connection Verification: ListModels + real live 1-token inference check
+async function testGeminiKey(apiKey) {
+  const cleanKey = (apiKey || '').trim();
+  if (!cleanKey) throw new Error('Please enter an API key.');
+
+  const t0 = Date.now();
+  const discovered = await discoverLiveModels(cleanKey, true);
+  if (!discovered.models || discovered.models.length === 0) {
+    throw new Error(discovered.lastError ? `Google API returned: ${discovered.lastError}` : 'Connected to Google, but no active text-generation models were returned for this key.');
+  }
+
+  // Verify live generation actually succeeds on top candidates (catches billing/quota errors immediately)
+  const testContents = [{ role: 'user', parts: [{ text: 'Reply with OK.' }] }];
+  const probeErrors = [];
+  let verifiedModel = null;
+
+  for (const candidate of discovered.models.slice(0, 4)) {
+    try {
+      await attemptGenerateContentSync(cleanKey, candidate, testContents, 'LOW');
+      verifiedModel = candidate;
+      break;
+    } catch (e) {
+      if (e.isFatalAuthError) throw e;
+      try {
+        await attemptInteractionsSync(cleanKey, candidate, 'Reply with OK.', null, 'LOW');
+        verifiedModel = candidate;
+        break;
+      } catch (e2) {
+        if (e2.isFatalAuthError) throw e2;
+        probeErrors.push(`${candidate}: ${e.message}`);
+      }
+    }
+  }
+
+  const latencyMs = Date.now() - t0;
+  if (!verifiedModel) {
+    throw new Error(`API key listed ${discovered.models.length} models, but test inference failed (${probeErrors[0] || 'unknown error'}).`);
+  }
+
+  await chrome.storage.local.set({
+    geminiApiKey: cleanKey,
+    workingGeminiModel: verifiedModel
+  });
+
+  return {
+    models: discovered.models,
+    version: discovered.version,
+    verifiedModel,
+    latencyMs
+  };
+}
+
+// Fallback smart preview when no API key is configured yet
 function generateQuickSmartAnalysis(text, prompt) {
   const wordCount = (text || '').trim().split(/\s+/).filter(Boolean).length;
   const isTranslation = prompt && prompt.toLowerCase().includes('translat');
-  const isCodeRequest = prompt && /(code|script|function|program|python|javascript|typescript|java|c\+\+|html|css|sql|rust|go|react|vue|implement|algorithm)/i.test(prompt);
+  const isCodeRequest =
+    prompt &&
+    /(code|script|function|program|python|javascript|typescript|java|c\+\+|html|css|sql|rust|go|react|vue|implement|algorithm)/i.test(prompt);
 
   if (isCodeRequest) {
-    return `### 💻 Free Gemini API Key Required for Code Generation:\n\n` +
-      `You asked for working code: **"${prompt}"**.\n\n` +
-      `• Monocle generates full, production-ready code with the Google Gemini API. To enable this, add your **100% Free Gemini API key** in **⚙️ Settings** (top-right of the Side Panel).\n` +
-      `• Get your free key instantly with no credit card at [Google AI Studio](https://aistudio.google.com/app/apikey).\n` +
-      `• Alternatively, switch to **ChatGPT / Claude / Gemini Web** in the Side Panel tabs to generate code right now without a key!`;
+    return (
+      `### 💻 Free Gemini API Key Required\n\n` +
+      `You asked for code: **"${prompt}"**.\n\n` +
+      `• Monocle generates complete working code via Google Gemini. Add your **100% Free Gemini API key** in **⚙️ Settings** to enable Fast AI.\n` +
+      `• Get a free key in 10 seconds at [Google AI Studio](https://aistudio.google.com/apikey).\n` +
+      `• Or switch to **ChatGPT / Claude / Gemini Web** in the Side Panel tabs.`
+    );
   }
 
-  const sentences = (text || '').split(/(?<=[.?!])\s+/).filter(s => s.trim().length > 0);
+  const sentences = (text || '').split(/(?<=[.?!])\s+/).filter((s) => s.trim().length > 0);
   let keyIdea = sentences[0] || (text || '').slice(0, 120);
   if (keyIdea.length > 150) keyIdea = keyIdea.slice(0, 145) + '...';
 
   if (isTranslation) {
-    return `### 🌐 Quick Translation Preview:\n\n` +
-      `• **Original Text:** "${keyIdea}"\n` +
-      `• **Target:** Selected language (${wordCount} words analyzed)\n` +
-      `• **Action:** Enter your **100% Free Google Gemini API key** in Monocle Settings (or open ChatGPT / Claude in the Side Panel) for instant high-precision AI translation with vocabulary nuance breakdown!`;
+    return (
+      `### 🌐 API Key Needed for Live Translation\n\n` +
+      `• **Selected Excerpt:** "${keyIdea}" (${wordCount} words)\n` +
+      `• **Next Step:** Open **⚙️ Settings** and paste your **100% Free Google Gemini API key** (or use **ChatGPT / Claude** in the Side Panel).`
+    );
   }
 
-  return `### 💡 Quick Breakdown:\n\n` +
-    `• **Core Idea:** ${keyIdea}\n` +
-    `• **Context:** Selection of ~${wordCount} words from the current page.\n` +
-    `• **Action:** For deep live answers and code generation, open **ChatGPT / Claude** in the side panel or add your **100% Free Gemini API key** in Monocle settings!`;
+  return (
+    `### 💡 Preview (No API Key Configured Yet)\n\n` +
+    `• **Excerpt:** ${keyIdea || 'Ready to analyze selected text.'}\n` +
+    `• **Length:** ~${wordCount} words\n` +
+    `• **Enable Live AI:** Click **⚙️ Settings** in the Side Panel and add your **100% Free Google Gemini API key**, then click **🔍 Test**!`
+  );
 }

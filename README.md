@@ -22,7 +22,7 @@ When reading complex articles or technical documentation, switching tabs to past
 
 ### 1. ⚡ Real-Time SSE Token Streaming (Zero Perceived Latency)
 * **Instant Typing Feedback:** Answers stream chunk-by-chunk via Server-Sent Events (SSE) with an animated cursor, eliminating waiting pauses.
-* **Sub-Second TTFT:** Time-To-First-Token under ~200ms using Google's newest Gemini 2.5 / 2.0 Flash models.
+* **Sub-Second TTFT:** Configurable speed/thinking control (`Fast ~1s` default) using Google's newest Gemini 3.8 Flash, Gemini 4 Hydrogen, and Gemini 3.5 Flash-Lite models.
 * **Streamed Everywhere:** Works in both the in-page popover card and docked side panel (including Vision snip explanations).
 
 ### 2. 🌐 Multilingual Live Translation & Dual-Language Reading
@@ -55,7 +55,8 @@ When reading complex articles or technical documentation, switching tabs to past
   * `🧮 Explain Formula`: Transcribes mathematical formulas to LaTeX and explains what every variable and symbol represents.
   * `📝 Transcribe Text/Code`: Verbatim optical character recognition (OCR) of text, tables, or code embedded inside images.
 * **Ask Custom Questions:** Type any question about the snipped diagram directly into the chat.
-* **Powered by Gemini Flash Vision:** 100% free multimodal vision streaming with Google's newest Gemini 2.0/2.5 Flash models.
+* **Works on PDFs Too:** Automatically falls back to an interactive in-panel cropper overlay when viewing Chrome native PDFs.
+* **Powered by Gemini Vision:** 100% free multimodal vision streaming across Google's newest active Gemini models.
 
 ### 6. 💬 Docked Multi-Model Side Panel (Same Tab, Zero Switching)
 A persistent native Chrome Side Panel docked on the right side of your window:
@@ -77,9 +78,8 @@ A persistent native Chrome Side Panel docked on the right side of your window:
   * `📋 Copy Context`
 
 ### 8. 🔑 Resilient Free Gemini AI with Live Model Auto-Discovery
-* Supports **Google Gemini 2.0 Flash / 2.5 Flash** via Google AI Studio's 100% free tier (up to 1,500 requests/day at zero cost, no credit card required).
-* **Self-Healing Auto-Discovery:** Monocle queries Google's live `ModelService.ListModels` to inspect your key's authorized models dynamically and automatically picks the best available free generation model.
-* **`🔍 Test` Connection Button:** Easily verify your key in Settings and see all available models in real time.
+* **Live Model Discovery & Dual-Endpoint Recovery:** Monocle queries Google's `ListModels` endpoint to inspect your key's authorized models dynamically, verifies live inference when testing your key, and supports both `:streamGenerateContent` and `/v1beta/interactions` seamlessly.
+* **`🔍 Test` Connection Button:** Easily verify your key and latency in Settings and see all available models in real time.
 
 ---
 
