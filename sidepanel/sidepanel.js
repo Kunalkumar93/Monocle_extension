@@ -64,11 +64,32 @@ document.addEventListener('DOMContentLoaded', async () => {
   let currentCroppedBase64 = null;
   let currentCroppedBlob = null;
 
-  // Header action elements
+  // Header & Workspace toggle elements
+  const workspaceTray = document.getElementById('workspace-tray');
+  const btnToggleContext = document.getElementById('btn-toggle-context');
   const btnPopout = document.getElementById('btn-popout');
   const btnRefresh = document.getElementById('btn-refresh');
   const btnSettings = document.getElementById('btn-settings');
   const btnOpenExternal = document.getElementById('btn-open-external');
+
+  if (btnToggleContext && workspaceTray) {
+    btnToggleContext.addEventListener('click', () => {
+      const collapsed = workspaceTray.classList.toggle('collapsed');
+      btnToggleContext.classList.toggle('collapsed', collapsed);
+    });
+  }
+
+  // Welcome hero shortcuts (delegated inside chatMessages so they keep working after Clear Chat)
+  const welcomeHeroTemplate = chatMessages?.querySelector('#welcome-hero')?.outerHTML || '';
+  chatMessages.addEventListener('click', (e) => {
+    if (e.target.closest('#btn-welcome-tldr')) {
+      btnTldrPage?.click();
+    } else if (e.target.closest('#btn-welcome-snip')) {
+      btnSnipTool?.click();
+    } else if (e.target.closest('#btn-welcome-settings')) {
+      settingsModal?.classList.add('active');
+    }
+  });
 
   // Settings modal elements
   const settingsModal = document.getElementById('settings-modal');
@@ -333,21 +354,21 @@ document.addEventListener('DOMContentLoaded', async () => {
     currentContextText = text ? text.trim() : '';
     if (currentContextText) {
       contextSnippet.textContent = customDisplayLabel || `"${currentContextText.slice(0, 180)}${currentContextText.length > 180 ? '...' : ''}"`;
-      contextSnippet.style.color = '#e0e7ff';
-      contextSnippet.style.borderLeftColor = '#6366f1';
       contextBar.classList.add('has-selection');
       contextBar.style.display = 'flex';
+      if (workspaceTray && workspaceTray.classList.contains('collapsed')) {
+        workspaceTray.classList.remove('collapsed');
+        if (btnToggleContext) btnToggleContext.classList.remove('collapsed');
+      }
       if (chatInput) {
-        chatInput.placeholder = 'Ask custom prompt about selection (e.g. Write code for this)...';
+        chatInput.placeholder = 'Ask custom prompt about selection (e.g. Write code)...';
       }
     } else {
-      contextSnippet.textContent = 'No text selected yet. Highlight any text in your article!';
-      contextSnippet.style.color = '#9ca3af';
-      contextSnippet.style.borderLeftColor = 'rgba(255,255,255,0.2)';
+      contextSnippet.textContent = 'Highlight any sentence on the page to explain, translate, or ask custom questions.';
       contextBar.classList.remove('has-selection');
       contextBar.style.display = 'flex';
       if (chatInput) {
-        chatInput.placeholder = 'Ask anything about the article... (Enter to send, Shift+Enter for newline)';
+        chatInput.placeholder = 'Ask about selection or this page... (Enter to send)';
       }
     }
   }
@@ -1257,6 +1278,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const text = chatInput.value.trim();
     if (!text) return;
     chatInput.value = '';
+    chatInput.style.height = 'auto';
 
     if (currentCroppedBase64) {
       sendVisionRequest(text, text);
@@ -1276,6 +1298,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   chatSendBtn.addEventListener('click', handleChatSubmit);
 
+  chatInput.addEventListener('input', () => {
+    chatInput.style.height = 'auto';
+    chatInput.style.height = `${Math.min(chatInput.scrollHeight, 120)}px`;
+  });
+
   chatInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -1284,10 +1311,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   function appendMessage(sender, content, isHtml = false) {
+    const hero = chatMessages.querySelector('#welcome-hero');
+    if (hero) hero.remove();
+
     const msgEl = document.createElement('div');
     msgEl.className = `message ${sender}-message`;
 
-    const avatar = sender === 'user' ? '👤' : '🧐';
+    const avatar = sender === 'user' ? '👤' : '✦';
     msgEl.innerHTML = `
       <div class="msg-avatar">${avatar}</div>
       <div class="msg-content">${isHtml ? content : renderMarkdown(content)}</div>
@@ -1451,13 +1481,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       setStreamingUiState(false);
       chatHistory = [];
-      chatMessages.innerHTML = `
-        <div class="message system-message">
-          <div class="msg-avatar">🧐</div>
-          <div class="msg-content">
-            <strong>Chat reset!</strong>
-            <p>Highlight text in any tab to ask questions or summarize.</p>
-          </div>
+      chatMessages.innerHTML = welcomeHeroTemplate || `
+        <div class="welcome-hero" id="welcome-hero">
+          <div class="welcome-orb">✨</div>
+          <h2 class="welcome-title">Fresh Conversation</h2>
+          <p class="welcome-sub">Highlight any text on the page or press <code>Alt+S</code> to snip diagrams.</p>
         </div>
       `;
     } else {

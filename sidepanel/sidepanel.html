@@ -8,26 +8,48 @@
 </head>
 <body>
   <div class="app-container">
-    <!-- Top Header -->
+    <!-- Ambient Aurora Background Layers -->
+    <div class="ambient-bg" aria-hidden="true">
+      <div class="aurora-orb aurora-orb-1"></div>
+      <div class="aurora-orb aurora-orb-2"></div>
+      <div class="ambient-grid"></div>
+    </div>
+
+    <!-- Top Glass Header -->
     <header class="app-header">
       <div class="brand">
-        <div class="brand-logo">🧐</div>
+        <div class="brand-logo" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7"></circle>
+            <path d="M21 21l-4.35-4.35"></path>
+            <circle cx="11" cy="11" r="2.5" fill="currentColor" stroke="none"></circle>
+          </svg>
+        </div>
         <div class="brand-info">
-          <span class="brand-title">Monocle</span>
+          <div class="brand-title-row">
+            <span class="brand-title">Monocle</span>
+            <span class="brand-version-dot" title="Active & Connected"></span>
+          </div>
           <span class="brand-badge" id="current-engine-badge">Fast Free AI</span>
         </div>
       </div>
+
       <div class="header-actions">
-        <button class="icon-btn" id="btn-popout" title="Open active app in new browser tab">↗</button>
-        <button class="icon-btn" id="btn-refresh" title="Clear chat / Reload view">🔄</button>
-        <button class="icon-btn" id="btn-settings" title="Settings & Free API Keys">⚙️</button>
+        <button class="icon-btn" id="btn-toggle-context" title="Expand / Collapse page tools & selection bar">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="18 15 12 9 6 15"></polyline>
+          </svg>
+        </button>
+        <button class="icon-btn" id="btn-popout" title="Open active app in new tab">↗</button>
+        <button class="icon-btn" id="btn-refresh" title="New chat / Reload view">↻</button>
+        <button class="icon-btn icon-btn-accent" id="btn-settings" title="Settings & API Key">⚙</button>
       </div>
     </header>
 
-    <!-- App Switcher Tabs -->
-    <nav class="engine-tabs">
+    <!-- App Switcher Segmented Navigation -->
+    <nav class="engine-tabs" aria-label="AI Engine Switcher">
       <button class="tab-btn active" data-engine="fast-ai">
-        <span class="tab-icon">⚡</span> Fast Free AI
+        <span class="tab-icon">⚡</span> Fast AI
       </button>
       <button class="tab-btn" data-engine="chatgpt">
         <span class="tab-icon">🤖</span> ChatGPT
@@ -42,153 +64,164 @@
         <span class="tab-icon">🔍</span> Perplexity
       </button>
       <button class="tab-btn" data-engine="custom">
-        <span class="tab-icon">🌐</span> Custom App
+        <span class="tab-icon">🌐</span> Custom
       </button>
     </nav>
 
-    <!-- File Access Banner (shown when viewing a file:/// URL without permission) -->
-    <div class="file-access-banner" id="file-access-banner" style="display: none;">
-      <div class="file-banner-content">
-        <span class="file-banner-icon">📁</span>
-        <div class="file-banner-text">
-          <div class="file-banner-heading">Downloaded / Local Document</div>
-          <div class="file-banner-desc">Enable "Allow access to file URLs" in Chrome to unlock in-page companion on local files.</div>
+    <!-- Collapsible Workspace Card (Page Intelligence + Selection Magic Bar) -->
+    <div class="workspace-tray" id="workspace-tray">
+      <!-- File Access Banner (for local file:/// URLs) -->
+      <div class="file-access-banner" id="file-access-banner" style="display: none;">
+        <div class="file-banner-content">
+          <span class="file-banner-icon">📁</span>
+          <div class="file-banner-text">
+            <div class="file-banner-heading">Local Document Detected</div>
+            <div class="file-banner-desc">Enable "Allow access to file URLs" to unlock in-page popups.</div>
+          </div>
+          <button class="btn-file-settings" id="btn-open-file-settings">Enable ↗</button>
         </div>
-        <button class="btn-file-settings" id="btn-open-file-settings">Enable ↗</button>
+      </div>
+
+      <!-- Page Intelligence Bar -->
+      <div class="page-intel-bar" id="page-intel-bar">
+        <div class="page-intel-left">
+          <span class="page-title-truncated" id="page-title-display">📄 Current Page</span>
+          <span class="page-stat-badge" id="page-read-time">📖 ~3 min</span>
+        </div>
+        <div class="page-intel-actions">
+          <button class="btn-action-glow" id="btn-tldr-page" title="30-Second Executive TL;DR of article">
+            ⚡ TL;DR
+          </button>
+          <button class="btn-action-ghost" id="btn-translate-page" title="Translate page summary to target language">
+            🌐 Translate
+          </button>
+          <button class="btn-action-ghost" id="btn-deep-summary" title="Structured outline & takeaways">
+            📑 Outline
+          </button>
+          <button class="btn-action-ghost" id="btn-chat-page-mode" title="Load entire page into chat context">
+            💬 Page Chat
+          </button>
+          <button class="btn-action-ghost btn-snip-accent" id="btn-snip-tool" title="Snip diagram or formula (Alt+S)">
+            📸 Snip
+          </button>
+        </div>
+      </div>
+
+      <!-- Selection & Prompt Bar -->
+      <div class="context-bar" id="context-bar">
+        <div class="context-header">
+          <span class="context-label">
+            <span class="context-dot"></span>
+            Selected Context
+          </span>
+          <div class="context-header-tools">
+            <button class="context-mini-action" id="btn-sync-clipboard" title="Sync copied text from PDF or clipboard">📋 Sync</button>
+            <button class="context-mini-action" id="btn-copy-context" title="Copy context to clipboard">⎘ Copy</button>
+            <button class="context-dismiss" id="btn-dismiss-context" title="Clear selection">✕</button>
+          </div>
+        </div>
+
+        <!-- PDF Document Helper Banner -->
+        <div class="pdf-companion-banner" id="pdf-companion-banner" style="display: none;">
+          <span class="pdf-banner-icon">📕</span>
+          <div class="pdf-banner-text">
+            <strong>PDF Mode:</strong> Highlight text + <strong>Ctrl+C</strong>, or Right-Click → <em>Monocle</em>.
+          </div>
+          <button class="btn-pdf-grab" id="btn-pdf-grab" title="Grab copied text from clipboard">📋 Grab</button>
+        </div>
+
+        <div class="context-snippet" id="context-snippet">Highlight any sentence on the page to explain, translate, or ask custom questions.</div>
+
+        <div class="quick-prompts">
+          <button class="chip-btn chip-custom-prompt" id="btn-chip-custom" title="Custom prompt for selection">✨ Custom</button>
+          <button class="chip-btn chip-primary-soft" data-prompt="Explain this clearly and simply:">💡 Explain</button>
+          <button class="chip-btn chip-translate-accent" id="btn-chip-translate" title="Translate selected text">🌐 Translate</button>
+          <button class="chip-btn" data-prompt="Summarize this into 3 concise bullet points:">📋 Summarize</button>
+          <button class="chip-btn" data-prompt="Give me a simple real-world analogy for this:">🎨 Analogy</button>
+          <button class="chip-btn" data-prompt="What are the counterarguments or criticisms of this?">⚖️ Critique</button>
+        </div>
+
+        <!-- Inline Custom Prompt Box -->
+        <div class="context-custom-prompt-box" id="context-custom-prompt-box" style="display: none;">
+          <div class="custom-prompt-row">
+            <input type="text" class="custom-prompt-input" id="custom-prompt-input" placeholder="Ask anything about this selection..." />
+            <button class="btn-prompt-send" id="btn-custom-prompt-submit" title="Run / Copy Prompt">➤</button>
+            <button class="btn-prompt-close" id="btn-custom-prompt-close" title="Cancel">✕</button>
+          </div>
+          <div class="custom-prompt-hint" id="custom-prompt-hint">
+            <span>Press <strong>Enter</strong> to format & copy for <strong id="prompt-hint-model-name">ChatGPT</strong>, then paste with <strong>Ctrl+V</strong>.</span>
+          </div>
+        </div>
       </div>
     </div>
 
-    <!-- Page Intelligence Action Bar -->
-    <div class="page-intel-bar" id="page-intel-bar">
-      <div class="page-intel-left">
-        <span class="page-title-truncated" id="page-title-display">📄 Webpage</span>
-        <span class="page-stat-badge" id="page-read-time">📖 ~3 min read</span>
-      </div>
-      <div class="page-intel-actions">
-        <button class="btn-action-glow" id="btn-tldr-page" title="30-Second Executive TL;DR of entire article">
-          ⚡ 30s TL;DR
-        </button>
-        <button class="btn-action-ghost" id="btn-translate-page" title="Translate page key takeaways to target language">
-          🌐 Translate Page
-        </button>
-        <button class="btn-action-ghost" id="btn-deep-summary" title="Structured outline & key takeaways">
-          📑 Outline
-        </button>
-        <button class="btn-action-ghost" id="btn-chat-page-mode" title="Chat with entire webpage">
-          💬 Chat Page
-        </button>
-        <button class="btn-action-ghost btn-snip-accent" id="btn-snip-tool" title="Snip and explain diagram or formula (Alt+S)">
-          📸 Snip
-        </button>
-      </div>
-    </div>
-
-    <!-- Context Magic Bar (Highlights from Article) -->
-    <div class="context-bar" id="context-bar">
-      <div class="context-header">
-        <span class="context-label">📌 Selected Context from Page</span>
-        <button class="context-dismiss" id="btn-dismiss-context">✕</button>
-      </div>
-
-      <!-- PDF Document Helper Banner (Visible when active tab is a PDF) -->
-      <div class="pdf-companion-banner" id="pdf-companion-banner" style="display: none;">
-        <span class="pdf-banner-icon">📕</span>
-        <div class="pdf-banner-text">
-          <span><strong>PDF Document:</strong> Highlight text and press <strong>Ctrl+C</strong> (or Right-Click → <em>Monocle: Quick Explain</em>).</span>
-        </div>
-        <button class="btn-pdf-grab" id="btn-pdf-grab" title="Grab copied text from clipboard">📋 Grab Selection</button>
-      </div>
-
-      <div class="context-snippet" id="context-snippet">No text selected yet. Highlight any text in your article!</div>
-      <div class="quick-prompts">
-        <button class="chip-btn chip-custom-prompt" id="btn-chip-custom" title="Ask any custom prompt with this selection (e.g. Write working code, fix, refactor)">✨ Custom Prompt</button>
-        <button class="chip-btn" data-prompt="Explain this clearly and simply:">💡 Explain</button>
-        <button class="chip-btn chip-translate-accent" id="btn-chip-translate" title="Translate selected text">🌐 Translate</button>
-        <button class="chip-btn" data-prompt="Summarize this into 3 concise bullet points:">📋 Summarize</button>
-        <button class="chip-btn" data-prompt="Give me a simple real-world analogy for this:">🎨 Analogy</button>
-        <button class="chip-btn" data-prompt="What are the counterarguments or criticisms of this?">⚖️ Critique</button>
-        <button class="chip-btn chip-sync-clipboard" id="btn-sync-clipboard" title="Sync copied text from PDF or document (Ctrl+C)">📋 Sync Copied</button>
-        <button class="chip-btn chip-copy" id="btn-copy-context">📋 Copy Context</button>
-      </div>
-
-      <!-- Inline Custom Prompt Box (Available across all models: Fast AI, ChatGPT, Claude, etc.) -->
-      <div class="context-custom-prompt-box" id="context-custom-prompt-box" style="display: none;">
-        <div class="custom-prompt-row">
-          <input type="text" class="custom-prompt-input" id="custom-prompt-input" placeholder="Type custom prompt for selected content..." />
-          <button class="btn-prompt-send" id="btn-custom-prompt-submit" title="Run / Copy Prompt">➤</button>
-          <button class="btn-prompt-close" id="btn-custom-prompt-close" title="Cancel">✕</button>
-        </div>
-        <div class="custom-prompt-hint" id="custom-prompt-hint">
-          <span>💡 Press <strong>Enter</strong> to format & copy for <strong id="prompt-hint-model-name">ChatGPT</strong> (then press <strong>Ctrl+V</strong> into chat).</span>
-        </div>
-      </div>
-    </div>
-
-    <!-- Global Snip Preview Card (Visible across all tabs: Fast AI, ChatGPT, Claude, Gemini, Perplexity) -->
+    <!-- Global Snip Preview Card -->
     <div class="snip-preview-container" id="snip-preview-container" style="display: none;">
       <div class="snip-preview-header">
         <div class="snip-header-left">
-          <span class="snip-preview-title">📸 Snipped Visual Area</span>
-          <span class="snip-clipboard-badge" id="snip-clipboard-badge">✓ Ready to Paste (Ctrl+V)</span>
+          <span class="snip-preview-title">📸 Visual Capture</span>
+          <span class="snip-clipboard-badge" id="snip-clipboard-badge">✓ Ready to Paste</span>
         </div>
         <button class="snip-preview-dismiss" id="btn-dismiss-snip" title="Dismiss snip">✕</button>
       </div>
       <div class="snip-preview-body">
-        <img id="snip-preview-img" src="" alt="Snipped diagram" />
+        <img id="snip-preview-img" src="" alt="Snipped visual area" />
       </div>
-      <!-- Actions when in Fast Free AI tab -->
       <div class="snip-action-chips" id="snip-actions-fast-ai">
         <button class="chip-btn chip-vision" id="btn-explain-diagram">📊 Explain Diagram</button>
         <button class="chip-btn chip-vision" id="btn-explain-formula">🧮 Explain Formula</button>
-        <button class="chip-btn chip-vision" id="btn-ocr-text">📝 Transcribe Text/Code</button>
-        <button class="chip-btn chip-copy-img" id="btn-copy-snip-img" title="Copy PNG image to clipboard">📋 Copy Image</button>
-        <button class="chip-btn chip-download-img" id="btn-download-snip" title="Save image to file">💾 Save PNG</button>
+        <button class="chip-btn chip-vision" id="btn-ocr-text">📝 Extract Text/Code</button>
+        <button class="chip-btn chip-copy-img" id="btn-copy-snip-img" title="Copy PNG image">📋 Copy</button>
+        <button class="chip-btn chip-download-img" id="btn-download-snip" title="Save PNG">💾 Save</button>
       </div>
-      <!-- Actions when in ChatGPT / Claude / Gemini / Perplexity tabs -->
       <div class="snip-action-chips" id="snip-actions-web-app" style="display: none;">
-        <button class="chip-btn chip-copy-img-glow" id="btn-copy-web-img">📋 Copy Image for <span class="active-engine-label">ChatGPT</span> (Ctrl+V)</button>
-        <button class="chip-btn chip-web-prompt" id="btn-copy-img-prompt">📋 Copy Image + Prompt</button>
+        <button class="chip-btn chip-copy-img-glow" id="btn-copy-web-img">📋 Copy for <span class="active-engine-label">ChatGPT</span></button>
+        <button class="chip-btn chip-web-prompt" id="btn-copy-img-prompt">📋 Re-copy Image</button>
         <button class="chip-btn chip-switch-fast" id="btn-snip-switch-fast">⚡ Analyze in Fast AI</button>
-        <button class="chip-btn chip-download-img" id="btn-download-snip-web" title="Save image to file">💾 Save PNG</button>
+        <button class="chip-btn chip-download-img" id="btn-download-snip-web" title="Save PNG">💾 Save</button>
       </div>
       <div class="snip-hint-banner" id="snip-hint-banner" style="display: none;">
-        <span>👉 Click inside <strong id="snip-hint-app-name">ChatGPT</strong> and press <strong>Ctrl + V</strong> to attach this image!</span>
+        <span>Click in <strong id="snip-hint-app-name">ChatGPT</strong> and press <strong>Ctrl + V</strong> to attach image.</span>
       </div>
     </div>
 
-    <!-- Main Content Area -->
+    <!-- Main Workspace Area -->
     <main class="content-view">
       <!-- 1. Native Fast AI View -->
       <section class="view-panel active" id="view-fast-ai">
         <div class="chat-messages" id="chat-messages">
-          <div class="message system-message">
-            <div class="msg-avatar">🧐</div>
-            <div class="msg-content">
-              <strong>Welcome to Monocle!</strong>
-              <p>Highlight text or snip any diagram (<strong>📸 Snip</strong> or <code>Alt + S</code>) to ask questions without leaving your tab.</p>
-              <div class="free-badge-banner">
-                <span>⚡ <strong>100% Free:</strong> Enter your Google Gemini API key in <strong>⚙️ Settings</strong> for unlimited instant live answers.</span>
-              </div>
+          <div class="welcome-hero" id="welcome-hero">
+            <div class="welcome-orb" aria-hidden="true">✨</div>
+            <h2 class="welcome-title">Read Smarter, Stay in Flow</h2>
+            <p class="welcome-sub">Highlight any text on the page or capture diagrams with <code>Alt+S</code> for instant streaming insights.</p>
+            <div class="welcome-pills">
+              <button type="button" class="welcome-pill-btn" id="btn-welcome-tldr">⚡ Summarize This Page</button>
+              <button type="button" class="welcome-pill-btn" id="btn-welcome-snip">📸 Snip Diagram</button>
+              <button type="button" class="welcome-pill-btn welcome-pill-accent" id="btn-welcome-settings">🔑 Gemini API Key</button>
             </div>
           </div>
         </div>
 
-        <!-- Chat Input Bar -->
-        <div class="chat-input-wrapper">
-          <textarea id="chat-input" placeholder="Ask anything about the article... (Enter to send, Shift+Enter for newline)" rows="1"></textarea>
-          <button id="chat-send-btn" class="send-btn" title="Send message">
-            <span>➤</span>
-          </button>
+        <!-- Floating Glass Chat Composer -->
+        <div class="chat-composer-dock">
+          <div class="chat-input-wrapper">
+            <textarea id="chat-input" placeholder="Ask about selection or this page... (Enter to send)" rows="1"></textarea>
+            <button id="chat-send-btn" class="send-btn" title="Send message">
+              <span>➤</span>
+            </button>
+          </div>
         </div>
       </section>
 
-      <!-- 2. Web App Iframe View (ChatGPT / Claude / Gemini / Perplexity / Custom) -->
+      <!-- 2. Web App Iframe View -->
       <section class="view-panel" id="view-web-app">
         <div class="web-toolbar">
           <span id="web-app-status">Loading web app...</span>
-          <button class="btn-sm btn-snip-accent" id="btn-web-snip" title="Snip diagram or formula from page (Alt+S)">📸 Snip</button>
-          <button class="btn-sm" id="btn-paste-to-web">📋 Copy Current Context</button>
-          <a id="btn-open-external" href="#" target="_blank" class="btn-sm">Open in Tab ↗</a>
+          <div class="web-toolbar-actions">
+            <button class="btn-sm btn-snip-accent" id="btn-web-snip" title="Snip diagram (Alt+S)">📸 Snip</button>
+            <button class="btn-sm" id="btn-paste-to-web">📋 Copy Context</button>
+            <a id="btn-open-external" href="#" target="_blank" class="btn-sm">Open Tab ↗</a>
+          </div>
         </div>
         <div class="iframe-container">
           <iframe id="web-iframe" sandbox="allow-forms allow-modals allow-orientation-lock allow-pointer-lock allow-popups allow-popups-to-escape-sandbox allow-presentation allow-same-origin allow-scripts allow-top-navigation-by-user-activation" allow="clipboard-read; clipboard-write"></iframe>
@@ -200,84 +233,88 @@
     <div class="modal-overlay" id="settings-modal">
       <div class="modal-card">
         <div class="modal-header">
-          <h3>⚙️ Monocle Settings</h3>
+          <div class="modal-title-group">
+            <span class="modal-icon">⚙️</span>
+            <h3>Monocle Settings</h3>
+          </div>
           <button class="icon-btn" id="btn-close-settings">✕</button>
         </div>
         <div class="modal-body">
           <div class="setting-group">
             <label class="setting-title">Google Gemini Free API Key</label>
-            <p class="setting-desc">Enables sub-second instant answers in the in-page bubble and Fast AI tab. <strong>100% free with no credit card required.</strong></p>
+            <p class="setting-desc">Enables instant live streaming answers and vision analysis. <strong>100% free via Google AI Studio.</strong></p>
             <div class="input-with-button">
               <input type="password" id="input-gemini-key" placeholder="AIzaSy..." />
               <button class="btn-secondary" id="btn-toggle-key-visibility" title="Show/Hide Key">👁️</button>
-              <button class="btn-secondary" id="btn-test-key" title="Test Key & Discover Models">🔍 Test</button>
+              <button class="btn-secondary btn-test-accent" id="btn-test-key" title="Test Key & Verify Model">🔍 Test</button>
             </div>
-            <div id="gemini-key-status" style="font-size: 11px; margin-top: 4px; display: none;"></div>
+            <div id="gemini-key-status" class="key-status-box" style="display: none;"></div>
             <a href="https://aistudio.google.com/apikey" target="_blank" class="link-btn">
               🔑 Get your Free Key on Google AI Studio ↗
             </a>
           </div>
 
-          <div class="setting-group">
-            <label class="setting-title">Gemini Free-Tier Model</label>
-            <p class="setting-desc">Auto-detect discovers and uses the fastest active model verified for your API key.</p>
-            <select id="select-gemini-model" class="custom-select">
-              <option value="auto" selected>✨ Auto-detect Best Available (Recommended)</option>
-              <option value="gemini-3.8-flash">⚡ Gemini 3.8 Flash</option>
-              <option value="gemini-4-hydrogen">🧪 Gemini 4 Hydrogen</option>
-              <option value="gemini-3.5-flash-lite">🚀 Gemini 3.5 Flash-Lite (Ultra Fast)</option>
-            </select>
+          <div class="setting-row-2col">
+            <div class="setting-group">
+              <label class="setting-title">Gemini Model</label>
+              <select id="select-gemini-model" class="custom-select">
+                <option value="auto" selected>✨ Auto-detect (Recommended)</option>
+                <option value="gemini-3.8-flash">⚡ Gemini 3.8 Flash</option>
+                <option value="gemini-4-hydrogen">🧪 Gemini 4 Hydrogen</option>
+                <option value="gemini-3.5-flash-lite">🚀 Gemini 3.5 Flash-Lite</option>
+              </select>
+            </div>
+
+            <div class="setting-group">
+              <label class="setting-title">Speed vs Reasoning</label>
+              <select id="select-thinking-level" class="custom-select">
+                <option value="LOW" selected>⚡ Fast (~1s)</option>
+                <option value="MEDIUM">⚖️ Balanced</option>
+                <option value="HIGH">🧠 Deep Reasoning</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="setting-row-2col">
+            <div class="setting-group">
+              <label class="setting-title">Translation Language</label>
+              <select id="select-target-language" class="custom-select">
+                <option value="English">English</option>
+                <option value="Spanish">Spanish (Español)</option>
+                <option value="French">French (Français)</option>
+                <option value="German">German (Deutsch)</option>
+                <option value="Chinese (Simplified)">Chinese (中文 简体)</option>
+                <option value="Japanese">Japanese (日本語)</option>
+                <option value="Korean">Korean (한국어)</option>
+                <option value="Hindi">Hindi (हिन्दी)</option>
+                <option value="Portuguese">Portuguese (Português)</option>
+                <option value="Italian">Italian (Italiano)</option>
+                <option value="Russian">Russian (Русский)</option>
+                <option value="Arabic">Arabic (العربية)</option>
+                <option value="Dutch">Dutch (Nederlands)</option>
+                <option value="Polish">Polish (Polski)</option>
+                <option value="Turkish">Turkish (Türkçe)</option>
+                <option value="Vietnamese">Vietnamese (Tiếng Việt)</option>
+              </select>
+            </div>
+
+            <div class="setting-group">
+              <label class="setting-title">Default Tab</label>
+              <select id="select-default-engine" class="custom-select">
+                <option value="fast-ai">Fast Free AI</option>
+                <option value="chatgpt">ChatGPT (Web)</option>
+                <option value="claude">Claude (Web)</option>
+                <option value="gemini">Gemini (Web)</option>
+                <option value="perplexity">Perplexity (Web)</option>
+                <option value="custom">Custom App</option>
+              </select>
+            </div>
           </div>
 
           <div class="setting-group">
-            <label class="setting-title">Reasoning Speed (Thinking Depth)</label>
-            <p class="setting-desc">Lower reasoning depth delivers sub-second streaming answers without timeouts.</p>
-            <select id="select-thinking-level" class="custom-select">
-              <option value="LOW" selected>⚡ Fast (~1s responses — Recommended)</option>
-              <option value="MEDIUM">⚖️ Balanced Reasoning</option>
-              <option value="HIGH">🧠 Deep Thinking (Slower, complex math/code)</option>
-            </select>
-          </div>
-
-          <div class="setting-group">
-            <label class="setting-title">Custom AI App / Localhost URL</label>
-            <p class="setting-desc">Connect your own local or hosted web application (e.g. <code>http://localhost:3000</code> or your custom AI deployment).</p>
+            <label class="setting-title">Custom AI / Localhost URL</label>
+            <p class="setting-desc">Ollama (<code>http://localhost:11434/api/chat</code>), LM Studio, or web app URL.</p>
             <input type="text" id="input-custom-url" placeholder="http://localhost:3000" />
-          </div>
-
-          <div class="setting-group">
-            <label class="setting-title">Target Translation & Reading Language</label>
-            <p class="setting-desc">Preferred language for one-click translations, dual-language vocabulary notes, and multilingual summaries.</p>
-            <select id="select-target-language" class="custom-select">
-              <option value="English">English</option>
-              <option value="Spanish">Spanish (Español)</option>
-              <option value="French">French (Français)</option>
-              <option value="German">German (Deutsch)</option>
-              <option value="Chinese (Simplified)">Chinese (中文 简体)</option>
-              <option value="Japanese">Japanese (日本語)</option>
-              <option value="Korean">Korean (한국어)</option>
-              <option value="Hindi">Hindi (हिन्दी)</option>
-              <option value="Portuguese">Portuguese (Português)</option>
-              <option value="Italian">Italian (Italiano)</option>
-              <option value="Russian">Russian (Русский)</option>
-              <option value="Arabic">Arabic (العربية)</option>
-              <option value="Dutch">Dutch (Nederlands)</option>
-              <option value="Polish">Polish (Polski)</option>
-              <option value="Turkish">Turkish (Türkçe)</option>
-              <option value="Vietnamese">Vietnamese (Tiếng Việt)</option>
-            </select>
-          </div>
-
-          <div class="setting-group">
-            <label class="setting-title">Default Startup Engine</label>
-            <select id="select-default-engine" class="custom-select">
-              <option value="fast-ai">Fast Free AI (Native)</option>
-              <option value="chatgpt">ChatGPT (Web)</option>
-              <option value="claude">Claude (Web)</option>
-              <option value="gemini">Gemini (Web)</option>
-              <option value="perplexity">Perplexity (Web)</option>
-              <option value="custom">Custom App</option>
-            </select>
           </div>
         </div>
         <div class="modal-footer">
@@ -286,10 +323,10 @@
       </div>
     </div>
 
-    <!-- In-Panel Interactive Snip Cropper (Used automatically on PDFs & restricted tabs) -->
+    <!-- In-Panel Interactive Snip Cropper (PDF & Restricted Tabs) -->
     <div class="pdf-crop-overlay" id="pdf-crop-modal" style="display: none;">
       <div class="pdf-crop-header">
-        <span>📸 Drag over diagram or formula to crop</span>
+        <span>📸 Drag across any diagram or formula to crop</span>
         <button class="icon-btn" id="btn-close-pdf-crop" title="Cancel Crop">✕</button>
       </div>
       <div class="pdf-crop-canvas-wrap" id="pdf-crop-canvas-wrap">

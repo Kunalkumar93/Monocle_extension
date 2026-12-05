@@ -176,20 +176,20 @@
         position: fixed;
         display: flex;
         align-items: center;
-        gap: 6px;
-        background: rgba(18, 20, 29, 0.94);
-        backdrop-filter: blur(16px);
-        -webkit-backdrop-filter: blur(16px);
-        border: 1px solid rgba(255, 255, 255, 0.15);
-        box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(99, 102, 241, 0.2);
+        gap: 5px;
+        background: rgba(9, 12, 22, 0.92);
+        backdrop-filter: blur(20px);
+        -webkit-backdrop-filter: blur(20px);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        box-shadow: 0 14px 36px -6px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(99, 102, 241, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.12);
         border-radius: 9999px;
-        padding: 5px 8px;
+        padding: 4px 6px;
         z-index: 2147483647;
         opacity: 0;
         transform: translateY(6px) scale(0.96);
         pointer-events: none;
-        transition: opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-        color: #f3f4f6;
+        transition: opacity 0.18s cubic-bezier(0.16, 1, 0.3, 1), transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+        color: #f1f5f9;
         user-select: none;
       }
       .omni-floating-pill.visible {
@@ -201,75 +201,78 @@
         display: flex;
         align-items: center;
         gap: 6px;
-        padding: 0 6px 0 2px;
-        border-right: 1px solid rgba(255, 255, 255, 0.12);
+        padding: 0 7px 0 3px;
+        border-right: 1px solid rgba(255, 255, 255, 0.1);
         cursor: pointer;
       }
       .omni-pill-icon {
-        width: 18px;
-        height: 18px;
+        width: 20px;
+        height: 20px;
         border-radius: 50%;
-        background: linear-gradient(135deg, #6366f1, #a855f7, #06b6d4);
+        background: linear-gradient(135deg, #6366f1 0%, #7c3aed 55%, #0ea5e9 100%);
+        color: #ffffff;
         display: flex;
         align-items: center;
         justify-content: center;
         font-size: 10px;
-        box-shadow: 0 0 10px rgba(99, 102, 241, 0.6);
+        box-shadow: 0 2px 10px rgba(99, 102, 241, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.35);
       }
       .omni-pill-title {
         font-size: 12px;
         font-weight: 700;
-        background: linear-gradient(135deg, #e0e7ff, #c084fc);
+        background: linear-gradient(135deg, #ffffff, #a5b4fc);
         -webkit-background-clip: text;
         -webkit-text-fill-color: transparent;
       }
       .omni-btn {
         display: inline-flex;
         align-items: center;
-        gap: 5px;
-        background: rgba(255, 255, 255, 0.08);
-        border: 1px solid rgba(255, 255, 255, 0.1);
-        color: #e5e7eb;
+        gap: 4px;
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        color: #e2e8f0;
         padding: 5px 10px;
         border-radius: 9999px;
-        font-size: 12px;
+        font-size: 11.5px;
         font-weight: 600;
         cursor: pointer;
         transition: all 0.15s ease;
         white-space: nowrap;
       }
       .omni-btn:hover {
-        background: rgba(99, 102, 241, 0.25);
-        border-color: rgba(99, 102, 241, 0.5);
+        background: rgba(99, 102, 241, 0.24);
+        border-color: rgba(129, 140, 248, 0.5);
         color: #ffffff;
         transform: translateY(-1px);
       }
       .omni-btn-primary {
-        background: linear-gradient(135deg, #4f46e5, #7c3aed);
-        border: 1px solid rgba(168, 85, 247, 0.4);
+        background: linear-gradient(135deg, #6366f1 0%, #7c3aed 55%, #0ea5e9 100%);
+        border: 1px solid rgba(255, 255, 255, 0.2);
         color: #ffffff;
+        box-shadow: 0 2px 10px rgba(99, 102, 241, 0.4);
       }
       .omni-btn-primary:hover {
-        background: linear-gradient(135deg, #4338ca, #6d28d9);
-        box-shadow: 0 0 12px rgba(99, 102, 241, 0.5);
+        box-shadow: 0 4px 14px rgba(99, 102, 241, 0.6);
       }
       .omni-btn-translate {
-        background: linear-gradient(135deg, #0284c7, #6366f1);
-        border: 1px solid rgba(56, 189, 248, 0.4);
-        color: #ffffff;
+        background: rgba(56, 189, 248, 0.14);
+        border: 1px solid rgba(56, 189, 248, 0.35);
+        color: #bae6fd;
       }
       .omni-btn-translate:hover {
-        background: linear-gradient(135deg, #0369a1, #4f46e5);
-        box-shadow: 0 0 12px rgba(14, 165, 233, 0.5);
-      }
-      .omni-btn-custom {
-        background: linear-gradient(135deg, #7c3aed, #a855f7);
-        border: 1px solid rgba(192, 132, 252, 0.4);
+        background: rgba(56, 189, 248, 0.28);
+        border-color: #38bdf8;
         color: #ffffff;
       }
+      .omni-btn-custom {
+        background: rgba(168, 85, 247, 0.16);
+        border: 1px solid rgba(192, 132, 252, 0.36);
+        color: #f3e8ff;
+      }
       .omni-btn-custom:hover {
-        background: linear-gradient(135deg, #6d28d9, #9333ea);
-        box-shadow: 0 0 12px rgba(168, 85, 247, 0.5);
+        background: rgba(168, 85, 247, 0.32);
+        border-color: #c084fc;
+        color: #ffffff;
       }
       .omni-pill-actions {
         display: flex;
@@ -326,7 +329,7 @@
         display: inline-block;
         width: 6px;
         height: 14px;
-        background-color: #818cf8;
+        background-color: #38bdf8;
         margin-left: 3px;
         vertical-align: middle;
         border-radius: 1px;
@@ -342,13 +345,13 @@
       }
       .omni-popover {
         position: fixed;
-        width: 380px;
-        max-width: 90vw;
-        background: rgba(15, 17, 26, 0.97);
-        backdrop-filter: blur(20px);
-        -webkit-backdrop-filter: blur(20px);
-        border: 1px solid rgba(99, 102, 241, 0.3);
-        box-shadow: 0 20px 40px -10px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.1);
+        width: 396px;
+        max-width: 92vw;
+        background: linear-gradient(165deg, rgba(14, 19, 34, 0.96), rgba(8, 11, 21, 0.98));
+        backdrop-filter: blur(24px);
+        -webkit-backdrop-filter: blur(24px);
+        border: 1px solid rgba(129, 140, 248, 0.28);
+        box-shadow: 0 24px 54px -10px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.12);
         border-radius: 16px;
         overflow: hidden;
         z-index: 2147483647;
@@ -356,7 +359,7 @@
         transform: translateY(8px) scale(0.97);
         pointer-events: none;
         transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-        color: #e5e7eb;
+        color: #e2e8f0;
       }
       .omni-popover.visible {
         opacity: 1;
@@ -659,7 +662,28 @@
     brandDiv.title = 'Monocle Companion';
     const brandIcon = document.createElement('div');
     brandIcon.className = 'omni-pill-icon';
-    brandIcon.textContent = '🧐';
+    try {
+      const svgNS = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(svgNS, 'svg');
+      svg.setAttribute('width', '12');
+      svg.setAttribute('height', '12');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '2.5');
+      svg.setAttribute('stroke-linecap', 'round');
+      const circle = document.createElementNS(svgNS, 'circle');
+      circle.setAttribute('cx', '11');
+      circle.setAttribute('cy', '11');
+      circle.setAttribute('r', '7');
+      const line = document.createElementNS(svgNS, 'path');
+      line.setAttribute('d', 'M21 21l-4.35-4.35');
+      svg.appendChild(circle);
+      svg.appendChild(line);
+      brandIcon.appendChild(svg);
+    } catch (e) {
+      brandIcon.textContent = '◈';
+    }
     const brandTitle = document.createElement('span');
     brandTitle.className = 'omni-pill-title';
     brandTitle.textContent = 'Monocle';
