@@ -6,19 +6,22 @@
   <title>Monocle Side Panel</title>
   <link rel="stylesheet" href="sidepanel.css">
 </head>
-<body>
+<body class="theme-nebula">
   <div class="app-container">
-    <!-- Ambient Aurora Background Layers -->
+    <!-- Vivid Multi-Layer Studio Atmosphere Background -->
     <div class="ambient-bg" aria-hidden="true">
+      <div class="aurora-mesh"></div>
       <div class="aurora-orb aurora-orb-1"></div>
       <div class="aurora-orb aurora-orb-2"></div>
+      <div class="aurora-orb aurora-orb-3"></div>
       <div class="ambient-grid"></div>
     </div>
 
-    <!-- Top Glass Header -->
+    <!-- Top Studio Header -->
     <header class="app-header">
       <div class="brand">
         <div class="brand-logo" aria-hidden="true">
+          <div class="brand-logo-ring"></div>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="11" cy="11" r="7"></circle>
             <path d="M21 21l-4.35-4.35"></path>
@@ -28,55 +31,59 @@
         <div class="brand-info">
           <div class="brand-title-row">
             <span class="brand-title">Monocle</span>
-            <span class="brand-version-dot" title="Active & Connected"></span>
+            <span class="model-status-pill" id="model-status-pill" title="Active AI Model Status">
+              <span class="status-dot"></span>
+              <span id="current-engine-badge">Fast Free AI</span>
+            </span>
           </div>
-          <span class="brand-badge" id="current-engine-badge">Fast Free AI</span>
+          <span class="brand-subtitle" id="active-model-label">✨ Auto-Discovery Ready</span>
         </div>
       </div>
 
       <div class="header-actions">
-        <button class="icon-btn" id="btn-toggle-context" title="Expand / Collapse page tools & selection bar">
+        <button class="icon-btn icon-btn-theme" id="btn-theme-cycle" title="Switch Visual Studio Theme">🎨</button>
+        <button class="icon-btn" id="btn-toggle-context" title="Expand / Collapse Page Tools & Context">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="18 15 12 9 6 15"></polyline>
           </svg>
         </button>
-        <button class="icon-btn" id="btn-popout" title="Open active app in new tab">↗</button>
-        <button class="icon-btn" id="btn-refresh" title="New chat / Reload view">↻</button>
-        <button class="icon-btn icon-btn-accent" id="btn-settings" title="Settings & API Key">⚙</button>
+        <button class="icon-btn" id="btn-popout" title="Open active engine in full browser tab">↗</button>
+        <button class="icon-btn" id="btn-refresh" title="New chat / Reload active view">↻</button>
+        <button class="icon-btn icon-btn-accent" id="btn-settings" title="Settings & API Key">⚙️</button>
       </div>
     </header>
 
-    <!-- App Switcher Segmented Navigation -->
+    <!-- Branded Multi-Model Tab Switcher -->
     <nav class="engine-tabs" aria-label="AI Engine Switcher">
       <button class="tab-btn active" data-engine="fast-ai">
-        <span class="tab-icon">⚡</span> Fast AI
+        <span class="tab-dot tab-dot-fast"></span> Fast AI
       </button>
       <button class="tab-btn" data-engine="chatgpt">
-        <span class="tab-icon">🤖</span> ChatGPT
+        <span class="tab-dot tab-dot-gpt"></span> ChatGPT
       </button>
       <button class="tab-btn" data-engine="claude">
-        <span class="tab-icon">🧠</span> Claude
+        <span class="tab-dot tab-dot-claude"></span> Claude
       </button>
       <button class="tab-btn" data-engine="gemini">
-        <span class="tab-icon">💎</span> Gemini
+        <span class="tab-dot tab-dot-gemini"></span> Gemini
       </button>
       <button class="tab-btn" data-engine="perplexity">
-        <span class="tab-icon">🔍</span> Perplexity
+        <span class="tab-dot tab-dot-perp"></span> Perplexity
       </button>
       <button class="tab-btn" data-engine="custom">
-        <span class="tab-icon">🌐</span> Custom
+        <span class="tab-dot tab-dot-custom"></span> Custom
       </button>
     </nav>
 
-    <!-- Collapsible Workspace Card (Page Intelligence + Selection Magic Bar) -->
+    <!-- Collapsible Glass Workspace Tray (Page Tools + Selected Context) -->
     <div class="workspace-tray" id="workspace-tray">
       <!-- File Access Banner (for local file:/// URLs) -->
       <div class="file-access-banner" id="file-access-banner" style="display: none;">
         <div class="file-banner-content">
           <span class="file-banner-icon">📁</span>
           <div class="file-banner-text">
-            <div class="file-banner-heading">Local Document Detected</div>
-            <div class="file-banner-desc">Enable "Allow access to file URLs" to unlock in-page popups.</div>
+            <div class="file-banner-heading">Local File Access Disabled</div>
+            <div class="file-banner-desc">Turn on "Allow access to file URLs" to unlock in-page popups on downloaded docs.</div>
           </div>
           <button class="btn-file-settings" id="btn-open-file-settings">Enable ↗</button>
         </div>
@@ -90,7 +97,7 @@
         </div>
         <div class="page-intel-actions">
           <button class="btn-action-glow" id="btn-tldr-page" title="30-Second Executive TL;DR of article">
-            ⚡ TL;DR
+            ⚡ 30s TL;DR
           </button>
           <button class="btn-action-ghost" id="btn-translate-page" title="Translate page summary to target language">
             🌐 Translate
@@ -112,10 +119,11 @@
         <div class="context-header">
           <span class="context-label">
             <span class="context-dot"></span>
-            Selected Context
+            Live Selection
+            <span class="context-size-pill" id="context-size-pill" style="display: none;">0 words</span>
           </span>
           <div class="context-header-tools">
-            <button class="context-mini-action" id="btn-sync-clipboard" title="Sync copied text from PDF or clipboard">📋 Sync</button>
+            <button class="context-mini-action" id="btn-sync-clipboard" title="Grab copied text from PDF or clipboard">📋 Sync</button>
             <button class="context-mini-action" id="btn-copy-context" title="Copy context to clipboard">⎘ Copy</button>
             <button class="context-dismiss" id="btn-dismiss-context" title="Clear selection">✕</button>
           </div>
@@ -125,19 +133,19 @@
         <div class="pdf-companion-banner" id="pdf-companion-banner" style="display: none;">
           <span class="pdf-banner-icon">📕</span>
           <div class="pdf-banner-text">
-            <strong>PDF Mode:</strong> Highlight text + <strong>Ctrl+C</strong>, or Right-Click → <em>Monocle</em>.
+            <strong>PDF Reader:</strong> Highlight + <strong>Ctrl+C</strong>, or Right-Click → <em>Monocle</em>.
           </div>
           <button class="btn-pdf-grab" id="btn-pdf-grab" title="Grab copied text from clipboard">📋 Grab</button>
         </div>
 
-        <div class="context-snippet" id="context-snippet">Highlight any sentence on the page to explain, translate, or ask custom questions.</div>
+        <div class="context-snippet" id="context-snippet">Highlight text on any webpage or PDF to explain, translate, or code with it.</div>
 
         <div class="quick-prompts">
-          <button class="chip-btn chip-custom-prompt" id="btn-chip-custom" title="Custom prompt for selection">✨ Custom</button>
+          <button class="chip-btn chip-custom-prompt" id="btn-chip-custom" title="Custom prompt for selection">✨ Custom Prompt</button>
           <button class="chip-btn chip-primary-soft" data-prompt="Explain this clearly and simply:">💡 Explain</button>
           <button class="chip-btn chip-translate-accent" id="btn-chip-translate" title="Translate selected text">🌐 Translate</button>
-          <button class="chip-btn" data-prompt="Summarize this into 3 concise bullet points:">📋 Summarize</button>
-          <button class="chip-btn" data-prompt="Give me a simple real-world analogy for this:">🎨 Analogy</button>
+          <button class="chip-btn chip-emerald-soft" data-prompt="Summarize this into 3 concise bullet points:">📋 Summarize</button>
+          <button class="chip-btn chip-amber-soft" data-prompt="Give me a simple real-world analogy for this:">🎨 Analogy</button>
           <button class="chip-btn" data-prompt="What are the counterarguments or criticisms of this?">⚖️ Critique</button>
         </div>
 
@@ -181,7 +189,7 @@
         <button class="chip-btn chip-download-img" id="btn-download-snip-web" title="Save PNG">💾 Save</button>
       </div>
       <div class="snip-hint-banner" id="snip-hint-banner" style="display: none;">
-        <span>Click in <strong id="snip-hint-app-name">ChatGPT</strong> and press <strong>Ctrl + V</strong> to attach image.</span>
+        <span>Click inside <strong id="snip-hint-app-name">ChatGPT</strong> and press <strong>Ctrl + V</strong> to attach image.</span>
       </div>
     </div>
 
@@ -190,22 +198,83 @@
       <!-- 1. Native Fast AI View -->
       <section class="view-panel active" id="view-fast-ai">
         <div class="chat-messages" id="chat-messages">
+          <!-- Studio Command Center Welcome Showcase -->
           <div class="welcome-hero" id="welcome-hero">
-            <div class="welcome-orb" aria-hidden="true">✨</div>
-            <h2 class="welcome-title">Read Smarter, Stay in Flow</h2>
-            <p class="welcome-sub">Highlight any text on the page or capture diagrams with <code>Alt+S</code> for instant streaming insights.</p>
-            <div class="welcome-pills">
-              <button type="button" class="welcome-pill-btn" id="btn-welcome-tldr">⚡ Summarize This Page</button>
-              <button type="button" class="welcome-pill-btn" id="btn-welcome-snip">📸 Snip Diagram</button>
-              <button type="button" class="welcome-pill-btn welcome-pill-accent" id="btn-welcome-settings">🔑 Gemini API Key</button>
+            <div class="welcome-crest" aria-hidden="true">
+              <div class="crest-ring crest-ring-outer"></div>
+              <div class="crest-ring crest-ring-inner"></div>
+              <div class="welcome-orb">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="11" cy="11" r="7"></circle>
+                  <path d="M21 21l-4.35-4.35"></path>
+                  <circle cx="11" cy="11" r="2.5" fill="currentColor" stroke="none"></circle>
+                </svg>
+              </div>
+            </div>
+
+            <div class="welcome-copy">
+              <h2 class="welcome-title">Monocle Intelligence Studio</h2>
+              <p class="welcome-sub">Instant AI breakdowns, code synthesis, translations & diagram analysis right beside your reading.</p>
+            </div>
+
+            <div class="bento-grid">
+              <button type="button" class="bento-card bento-violet" id="btn-welcome-tldr">
+                <div class="bento-icon">⚡</div>
+                <div class="bento-meta">
+                  <span class="bento-title">30s Executive TL;DR</span>
+                  <span class="bento-desc">Key thesis & takeaways</span>
+                </div>
+              </button>
+
+              <button type="button" class="bento-card bento-cyan" id="btn-welcome-translate">
+                <div class="bento-icon">🌐</div>
+                <div class="bento-meta">
+                  <span class="bento-title">Translate Page</span>
+                  <span class="bento-desc">Nuanced vocabulary notes</span>
+                </div>
+              </button>
+
+              <button type="button" class="bento-card bento-emerald" id="btn-welcome-outline">
+                <div class="bento-icon">📑</div>
+                <div class="bento-meta">
+                  <span class="bento-title">Structured Outline</span>
+                  <span class="bento-desc">Deep argument breakdown</span>
+                </div>
+              </button>
+
+              <button type="button" class="bento-card bento-amber" id="btn-welcome-snip">
+                <div class="bento-icon">📸</div>
+                <div class="bento-meta">
+                  <span class="bento-title">Visual Snip Vision</span>
+                  <span class="bento-desc">Diagrams, charts & math</span>
+                </div>
+              </button>
+            </div>
+
+            <button type="button" class="welcome-status-bar" id="btn-welcome-settings">
+              <span class="welcome-status-left">
+                <span class="welcome-key-badge">🔑</span>
+                <span id="welcome-key-label">Configure Free Google Gemini API Key</span>
+              </span>
+              <span class="welcome-status-cta">Settings →</span>
+            </button>
+
+            <div class="welcome-shortcuts">
+              <span><kbd>Alt</kbd>+<kbd>A</kbd> Toggle Panel</span>
+              <span><kbd>Alt</kbd>+<kbd>S</kbd> Snip Area</span>
+              <span>✨ Select text for pop-up</span>
             </div>
           </div>
         </div>
 
-        <!-- Floating Glass Chat Composer -->
+        <!-- Luminous Glass Chat Composer Dock -->
         <div class="chat-composer-dock">
+          <div class="composer-meta-row">
+            <span class="composer-context-chip" id="composer-context-chip">💬 Asking about general / page</span>
+            <span class="composer-shortcut-hint">Enter ↵ to send</span>
+          </div>
           <div class="chat-input-wrapper">
-            <textarea id="chat-input" placeholder="Ask about selection or this page... (Enter to send)" rows="1"></textarea>
+            <textarea id="chat-input" placeholder="Ask anything, paste code to debug, or prompt selection..." rows="1"></textarea>
             <button id="chat-send-btn" class="send-btn" title="Send message">
               <span>➤</span>
             </button>
@@ -235,7 +304,7 @@
         <div class="modal-header">
           <div class="modal-title-group">
             <span class="modal-icon">⚙️</span>
-            <h3>Monocle Settings</h3>
+            <h3>Studio Settings</h3>
           </div>
           <button class="icon-btn" id="btn-close-settings">✕</button>
         </div>
@@ -299,6 +368,19 @@
             </div>
 
             <div class="setting-group">
+              <label class="setting-title">Visual Theme</label>
+              <select id="select-ui-theme" class="custom-select">
+                <option value="nebula">🌌 Aurora Nebula</option>
+                <option value="ocean">🌊 Cyber Ocean</option>
+                <option value="emerald">❇️ Emerald Prism</option>
+                <option value="sunset">🌅 Solar Dusk</option>
+                <option value="daylight">☀️ Daylight Frost</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="setting-row-2col">
+            <div class="setting-group">
               <label class="setting-title">Default Tab</label>
               <select id="select-default-engine" class="custom-select">
                 <option value="fast-ai">Fast Free AI</option>
@@ -309,12 +391,11 @@
                 <option value="custom">Custom App</option>
               </select>
             </div>
-          </div>
 
-          <div class="setting-group">
-            <label class="setting-title">Custom AI / Localhost URL</label>
-            <p class="setting-desc">Ollama (<code>http://localhost:11434/api/chat</code>), LM Studio, or web app URL.</p>
-            <input type="text" id="input-custom-url" placeholder="http://localhost:3000" />
+            <div class="setting-group">
+              <label class="setting-title">Custom AI URL</label>
+              <input type="text" id="input-custom-url" placeholder="http://localhost:3000" />
+            </div>
           </div>
         </div>
         <div class="modal-footer">

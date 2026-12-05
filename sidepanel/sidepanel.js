@@ -64,13 +64,67 @@ document.addEventListener('DOMContentLoaded', async () => {
   let currentCroppedBase64 = null;
   let currentCroppedBlob = null;
 
-  // Header & Workspace toggle elements
+  // Header, Studio Theme & Telemetry Elements
   const workspaceTray = document.getElementById('workspace-tray');
   const btnToggleContext = document.getElementById('btn-toggle-context');
+  const btnThemeCycle = document.getElementById('btn-theme-cycle');
+  const activeModelLabel = document.getElementById('active-model-label');
+  const contextSizePill = document.getElementById('context-size-pill');
+  const composerContextChip = document.getElementById('composer-context-chip');
   const btnPopout = document.getElementById('btn-popout');
   const btnRefresh = document.getElementById('btn-refresh');
   const btnSettings = document.getElementById('btn-settings');
   const btnOpenExternal = document.getElementById('btn-open-external');
+
+  const STUDIO_THEMES = ['nebula', 'ocean', 'emerald', 'sunset', 'daylight'];
+  const THEME_LABELS = {
+    nebula: '🌌 Aurora Nebula',
+    ocean: '🌊 Cyber Ocean',
+    emerald: '❇️ Emerald Prism',
+    sunset: '🌅 Solar Dusk',
+    daylight: '☀️ Daylight Frost'
+  };
+  let currentUiTheme = 'nebula';
+  let currentHasApiKey = false;
+  let currentActiveModelName = 'auto';
+
+  function applyUiTheme(themeName) {
+    const normalized = STUDIO_THEMES.includes(themeName) ? themeName : 'nebula';
+    currentUiTheme = normalized;
+    STUDIO_THEMES.forEach(t => document.body.classList.remove(`theme-${t}`));
+    document.body.classList.add(`theme-${normalized}`);
+    if (selectUiTheme) selectUiTheme.value = normalized;
+    if (btnThemeCycle) {
+      btnThemeCycle.title = `Theme: ${THEME_LABELS[normalized]} (click to cycle)`;
+    }
+  }
+
+  function updateStatusIndicators() {
+    const displayModel = (!currentActiveModelName || currentActiveModelName === 'auto')
+      ? 'Auto-Discovery'
+      : currentActiveModelName;
+    if (activeModelLabel) {
+      activeModelLabel.textContent = currentHasApiKey
+        ? `⚡ ${displayModel} Ready`
+        : '🔑 Add Free Gemini Key';
+    }
+    const keyLabelEl = document.getElementById('welcome-key-label');
+    if (keyLabelEl) {
+      keyLabelEl.textContent = currentHasApiKey
+        ? `Gemini API Connected • ${displayModel}`
+        : 'Configure Free Google Gemini API Key';
+    }
+  }
+
+  if (btnThemeCycle) {
+    btnThemeCycle.addEventListener('click', () => {
+      const idx = STUDIO_THEMES.indexOf(currentUiTheme);
+      const nextTheme = STUDIO_THEMES[(idx + 1) % STUDIO_THEMES.length];
+      applyUiTheme(nextTheme);
+      chrome.storage.local.set({ uiTheme: nextTheme });
+      showToast(`Theme: ${THEME_LABELS[nextTheme]}`);
+    });
+  }
 
   if (btnToggleContext && workspaceTray) {
     btnToggleContext.addEventListener('click', () => {
@@ -79,11 +133,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // Welcome hero shortcuts (delegated inside chatMessages so they keep working after Clear Chat)
+  // Welcome hero studio shortcuts (delegated inside chatMessages so they keep working after Clear Chat)
   const welcomeHeroTemplate = chatMessages?.querySelector('#welcome-hero')?.outerHTML || '';
   chatMessages.addEventListener('click', (e) => {
     if (e.target.closest('#btn-welcome-tldr')) {
       btnTldrPage?.click();
+    } else if (e.target.closest('#btn-welcome-translate')) {
+      btnTranslatePage?.click();
+    } else if (e.target.closest('#btn-welcome-outline')) {
+      btnDeepSummary?.click();
     } else if (e.target.closest('#btn-welcome-snip')) {
       btnSnipTool?.click();
     } else if (e.target.closest('#btn-welcome-settings')) {
@@ -101,6 +159,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   const selectGeminiModel = document.getElementById('select-gemini-model');
   const selectThinkingLevel = document.getElementById('select-thinking-level');
   const selectTargetLanguage = document.getElementById('select-target-language');
+  const selectUiTheme = document.getElementById('select-ui-theme');
+
+  if (selectUiTheme) {
+    selectUiTheme.addEventListener('change', () => {
+      applyUiTheme(selectUiTheme.value);
+    });
+  }
   const btnToggleKey = document.getElementById('btn-toggle-key-visibility');
   const btnTestKey = document.getElementById('btn-test-key');
   const geminiKeyStatus = document.getElementById('gemini-key-status');
@@ -177,6 +242,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const storage = await chrome.storage.local.get([
     'geminiApiKey',
     'geminiModel',
+    'workingGeminiModel',
     'thinkingLevel',
     'discoveredModelsCache',
     'geminiWebUrl',
@@ -186,11 +252,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     'currentContext',
     'lastSnipPayload',
     'pendingPdfCrop',
-    'targetLanguage'
+    'targetLanguage',
+    'uiTheme'
   ]);
 
   if (storage.geminiApiKey) inputGeminiKey.value = storage.geminiApiKey;
   if (selectThinkingLevel) selectThinkingLevel.value = storage.thinkingLevel || 'LOW';
+  applyUiTheme(storage.uiTheme || 'nebula');
+  currentHasApiKey = Boolean(storage.geminiApiKey && storage.geminiApiKey.trim());
+  currentActiveModelName = storage.workingGeminiModel || storage.geminiModel || 'auto';
+  updateStatusIndicators();
 
   function populateModelOptions(modelsList, selectedValue) {
     if (!selectGeminiModel) return;
@@ -350,10 +421,34 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // 3. Context Bar Handling
+  let lastContextCustomLabel = null;
+
+  function refreshComposerChip() {
+    if (!composerContextChip) return;
+    if (currentContextText) {
+      if (lastContextCustomLabel && lastContextCustomLabel.startsWith('📄 Whole Webpage:')) {
+        composerContextChip.textContent = '📄 Whole Page attached';
+      } else {
+        const words = currentContextText.split(/\s+/).filter(Boolean).length;
+        composerContextChip.textContent = `📌 Selection (${words} word${words === 1 ? '' : 's'})`;
+      }
+    } else if (currentCroppedBase64) {
+      composerContextChip.textContent = '📸 Snip visual attached';
+    } else {
+      composerContextChip.textContent = '💬 Asking about general / page';
+    }
+  }
+
   function updateContextDisplay(text, customDisplayLabel = null) {
     currentContextText = text ? text.trim() : '';
+    lastContextCustomLabel = customDisplayLabel || null;
     if (currentContextText) {
+      const words = currentContextText.split(/\s+/).filter(Boolean).length;
       contextSnippet.textContent = customDisplayLabel || `"${currentContextText.slice(0, 180)}${currentContextText.length > 180 ? '...' : ''}"`;
+      if (contextSizePill) {
+        contextSizePill.textContent = `${words} word${words === 1 ? '' : 's'}`;
+        contextSizePill.style.display = 'inline-flex';
+      }
       contextBar.classList.add('has-selection');
       contextBar.style.display = 'flex';
       if (workspaceTray && workspaceTray.classList.contains('collapsed')) {
@@ -365,12 +460,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     } else {
       contextSnippet.textContent = 'Highlight any sentence on the page to explain, translate, or ask custom questions.';
+      if (contextSizePill) {
+        contextSizePill.style.display = 'none';
+      }
       contextBar.classList.remove('has-selection');
       contextBar.style.display = 'flex';
       if (chatInput) {
         chatInput.placeholder = 'Ask about selection or this page... (Enter to send)';
       }
     }
+    refreshComposerChip();
   }
 
   // Custom Prompt Box Controllers
@@ -985,6 +1084,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (snipPreviewImg) snipPreviewImg.src = currentCroppedBase64;
       if (snipPreviewContainer) snipPreviewContainer.style.display = 'flex';
       updateSnipActionBars();
+      refreshComposerChip();
 
       // Automatically copy PNG blob to clipboard so user can immediately paste into ChatGPT/Claude
       if (currentCroppedBlob) {
@@ -1006,6 +1106,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     currentCroppedBlob = null;
     if (snipPreviewImg) snipPreviewImg.src = '';
     if (snipPreviewContainer) snipPreviewContainer.style.display = 'none';
+    refreshComposerChip();
     chrome.storage.local.remove('lastSnipPayload');
   }
 
@@ -1328,8 +1429,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     return msgEl;
   }
 
+  function getBotHeaderHtml() {
+    const modelLabel = (!currentActiveModelName || currentActiveModelName === 'auto')
+      ? 'Gemini Auto'
+      : currentActiveModelName;
+    return `<div class="bot-msg-header"><span>✦ Monocle AI</span><span>${escapeHtml(modelLabel)}</span></div>`;
+  }
+
   function renderBotErrorHtml(errMsg) {
-    return `
+    return `${getBotHeaderHtml()}
       <p style="color: #f87171;">⚠️ ${escapeHtml(errMsg || 'Failed to get AI response.')}</p>
       <div class="msg-footer-actions">
         <button type="button" class="msg-mini-btn msg-mini-btn-primary msg-retry-btn">🔄 Retry</button>
@@ -1339,7 +1447,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function finalizeBotAnswer(botContent, markdownText, userPromptForHistory, allowHistory) {
-    botContent.innerHTML = renderMarkdown(markdownText) + `
+    botContent.innerHTML = getBotHeaderHtml() + renderMarkdown(markdownText) + `
       <div class="msg-footer-actions">
         <button type="button" class="msg-mini-btn msg-copy-answer-btn">📋 Copy Answer</button>
       </div>
@@ -1373,7 +1481,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     appendMessage('user', displaySnippet || (isPageSummary ? '⚡ Please generate an Executive 30-Second TL;DR of this page.' : promptText));
 
-    const botMsg = appendMessage('bot', '<span class="omni-spinner"></span>Reading and analyzing...', true);
+    const botMsg = appendMessage('bot', getBotHeaderHtml() + '<span class="omni-spinner"></span>Reading and analyzing...', true);
     const botContent = botMsg.querySelector('.msg-content');
 
     const targetLang = selectTargetLanguage ? selectTargetLanguage.value : 'English';
@@ -1397,7 +1505,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             botContent.innerHTML = '';
           }
           accumulated += msg.text;
-          botContent.innerHTML = renderMarkdown(accumulated) + '<span class="omni-cursor"></span>';
+          botContent.innerHTML = getBotHeaderHtml() + renderMarkdown(accumulated) + '<span class="omni-cursor"></span>';
           chatMessages.scrollTop = chatMessages.scrollHeight;
         } else if (msg.type === 'DONE') {
           streamSettled = true;
@@ -1488,6 +1596,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           <p class="welcome-sub">Highlight any text on the page or press <code>Alt+S</code> to snip diagrams.</p>
         </div>
       `;
+      updateStatusIndicators();
     } else {
       webIframe.src = webIframe.src;
     }
@@ -1543,6 +1652,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         const latencyLabel = res.latencyMs ? ` (${res.latencyMs}ms)` : '';
         geminiKeyStatus.textContent = `✅ Verified! Active model: ${res.verifiedModel}${latencyLabel} • ${res.models.length} models unlocked.`;
 
+        currentHasApiKey = true;
+        currentActiveModelName = res.verifiedModel || currentActiveModelName;
+        updateStatusIndicators();
+
         const currentVal = selectGeminiModel ? selectGeminiModel.value : 'auto';
         populateModelOptions(res.models, currentVal || 'auto');
       } else {
@@ -1558,6 +1671,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const geminiModel = normalizeGeminiModelName(rawModel);
     const thinkingLevel = selectThinkingLevel ? selectThinkingLevel.value : 'LOW';
     const targetLanguage = selectTargetLanguage ? selectTargetLanguage.value : 'English';
+    const uiTheme = selectUiTheme ? selectUiTheme.value : currentUiTheme;
     const customEndpoint = inputCustomUrl.value.trim();
     const defaultEngine = selectDefaultEngine.value;
 
@@ -1572,9 +1686,15 @@ document.addEventListener('DOMContentLoaded', async () => {
       geminiModel,
       thinkingLevel,
       targetLanguage,
+      uiTheme,
       customEndpoint,
       defaultEngine
     });
+
+    applyUiTheme(uiTheme);
+    currentHasApiKey = Boolean(geminiApiKey);
+    currentActiveModelName = geminiModel;
+    updateStatusIndicators();
 
     settingsModal.classList.remove('active');
     showToast('Settings saved successfully!');
@@ -1697,6 +1817,20 @@ document.addEventListener('DOMContentLoaded', async () => {
         handleNewSnipPayload(changes.lastSnipPayload.newValue);
       }
     }
+    if (area === 'local' && changes.uiTheme?.newValue) {
+      applyUiTheme(changes.uiTheme.newValue);
+    }
+    if (area === 'local' && (changes.workingGeminiModel || changes.geminiModel || changes.geminiApiKey)) {
+      if (changes.geminiApiKey) {
+        currentHasApiKey = Boolean(changes.geminiApiKey.newValue && changes.geminiApiKey.newValue.trim());
+      }
+      if (changes.workingGeminiModel?.newValue) {
+        currentActiveModelName = changes.workingGeminiModel.newValue;
+      } else if (changes.geminiModel) {
+        currentActiveModelName = changes.geminiModel.newValue || 'auto';
+      }
+      updateStatusIndicators();
+    }
   });
 
   // Resilient Markdown & Code Block Formatter
@@ -1719,10 +1853,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       .replace(/>/g, '&gt;');
 
     text = text
-      .replace(/^#### (.*$)/gim, '<h5 style="margin: 6px 0 3px 0; color: #cbd5e1; font-weight: 600;">$1</h5>')
-      .replace(/^### (.*$)/gim, '<h4 style="margin: 8px 0 4px 0; color: #a5b4fc; font-weight: 700;">$1</h4>')
-      .replace(/^## (.*$)/gim, '<h3 style="margin: 10px 0 6px 0; color: #c7d2fe; font-weight: 700;">$1</h3>')
-      .replace(/^# (.*$)/gim, '<h3 style="margin: 10px 0 6px 0; color: #e0e7ff; font-weight: 800;">$1</h3>')
+      .replace(/^#### (.*$)/gim, '<h5 style="margin: 6px 0 3px 0; color: var(--text-secondary); font-weight: 600;">$1</h5>')
+      .replace(/^### (.*$)/gim, '<h4 style="margin: 8px 0 4px 0; color: var(--accent-iris); font-weight: 700;">$1</h4>')
+      .replace(/^## (.*$)/gim, '<h3 style="margin: 10px 0 6px 0; color: var(--text-primary); font-weight: 700;">$1</h3>')
+      .replace(/^# (.*$)/gim, '<h3 style="margin: 10px 0 6px 0; color: var(--text-primary); font-weight: 800;">$1</h3>')
       .replace(/^&gt;\s?(.*$)/gim, '<blockquote>$1</blockquote>')
       .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
       .replace(/\*\*(.*?)\*\*/gim, '<strong>$1</strong>')

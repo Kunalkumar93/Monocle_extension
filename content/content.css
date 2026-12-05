@@ -12,11 +12,11 @@
   display: flex;
   align-items: center;
   gap: 5px;
-  background: rgba(9, 12, 22, 0.92);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 14px 36px -6px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(99, 102, 241, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  background: linear-gradient(135deg, rgba(13, 18, 36, 0.94), rgba(7, 10, 22, 0.96));
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(129, 140, 248, 0.34);
+  box-shadow: 0 16px 40px -6px rgba(0, 0, 0, 0.72), 0 0 24px -4px rgba(99, 102, 241, 0.36), 0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.16);
   border-radius: 9999px;
   padding: 4px 6px;
   z-index: 2147483647;
@@ -157,13 +157,13 @@
 /* In-Page Popover Modal / Card */
 .omni-popover {
   position: fixed;
-  width: 380px;
-  max-width: 90vw;
-  background: rgba(15, 17, 26, 0.97);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(99, 102, 241, 0.3);
-  box-shadow: 0 20px 40px -10px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.1);
+  width: 396px;
+  max-width: 92vw;
+  background: linear-gradient(165deg, rgba(13, 18, 36, 0.96), rgba(7, 10, 22, 0.98));
+  backdrop-filter: blur(26px);
+  -webkit-backdrop-filter: blur(26px);
+  border: 1px solid rgba(129, 140, 248, 0.34);
+  box-shadow: 0 26px 60px -10px rgba(0, 0, 0, 0.82), 0 0 36px -8px rgba(99, 102, 241, 0.28), 0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.14);
   border-radius: 16px;
   overflow: hidden;
   z-index: 2147483647;
@@ -171,7 +171,19 @@
   transform: translateY(8px) scale(0.97);
   pointer-events: none;
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  color: #e5e7eb;
+  color: #e2e8f0;
+}
+
+.omni-popover::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, #6366f1, #a855f7, #06b6d4);
+  opacity: 0.9;
+  pointer-events: none;
 }
 
 .omni-popover.visible {
@@ -184,9 +196,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 14px;
-  background: rgba(255, 255, 255, 0.04);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 11px 14px;
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.12), rgba(14, 165, 233, 0.06));
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
   cursor: move;
   user-select: none;
 }
@@ -244,7 +256,7 @@
 }
 
 .omni-icon-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(99, 102, 241, 0.24);
   color: #ffffff;
 }
 
