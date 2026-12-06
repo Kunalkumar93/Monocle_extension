@@ -6,11 +6,21 @@
   <title>Monocle Side Panel</title>
   <link rel="stylesheet" href="sidepanel.css">
 </head>
-<body class="theme-nebula">
+<body class="theme-horizon">
   <div class="app-container">
-    <!-- Vivid Multi-Layer Studio Atmosphere Background -->
+    <!-- Vivid Multi-Layer Optical Prism Atmosphere Background -->
     <div class="ambient-bg" aria-hidden="true">
+      <div class="bg-canvas-wash"></div>
       <div class="aurora-mesh"></div>
+      <div class="bg-prism-beams">
+        <div class="prism-beam prism-beam-1"></div>
+        <div class="prism-beam prism-beam-2"></div>
+      </div>
+      <div class="bg-lens-rings">
+        <div class="lens-ring lens-ring-1"></div>
+        <div class="lens-ring lens-ring-2"></div>
+        <div class="lens-ring lens-ring-3"></div>
+      </div>
       <div class="aurora-orb aurora-orb-1"></div>
       <div class="aurora-orb aurora-orb-2"></div>
       <div class="aurora-orb aurora-orb-3"></div>
@@ -41,7 +51,10 @@
       </div>
 
       <div class="header-actions">
-        <button class="icon-btn icon-btn-theme" id="btn-theme-cycle" title="Switch Visual Studio Theme">🎨</button>
+        <button class="icon-btn icon-btn-theme" id="btn-theme-cycle" title="Choose Color Theme & Background">
+          <span class="theme-orb-gem"></span>
+          <span>Themes</span>
+        </button>
         <button class="icon-btn" id="btn-toggle-context" title="Expand / Collapse Page Tools & Context">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="18 15 12 9 6 15"></polyline>
@@ -52,6 +65,40 @@
         <button class="icon-btn icon-btn-accent" id="btn-settings" title="Settings & API Key">⚙️</button>
       </div>
     </header>
+
+    <!-- Visual Studio Theme Swatch Gallery -->
+    <div class="theme-gallery-popover" id="theme-gallery-popover" aria-label="Color Theme Gallery">
+      <div class="theme-gallery-header">
+        <span>✨ Choose Atmosphere &amp; Color Theme</span>
+        <button type="button" class="theme-gallery-close" id="btn-close-theme-gallery" title="Close Theme Gallery">✕</button>
+      </div>
+      <div class="theme-swatch-grid">
+        <button type="button" class="theme-swatch-card active" data-theme="horizon">
+          <span class="swatch-preview swatch-horizon"></span>
+          <span class="swatch-name">Sunset Prism</span>
+        </button>
+        <button type="button" class="theme-swatch-card" data-theme="lagoon">
+          <span class="swatch-preview swatch-lagoon"></span>
+          <span class="swatch-name">Biolum Lagoon</span>
+        </button>
+        <button type="button" class="theme-swatch-card" data-theme="champagne">
+          <span class="swatch-preview swatch-champagne"></span>
+          <span class="swatch-name">Gold &amp; Noir</span>
+        </button>
+        <button type="button" class="theme-swatch-card" data-theme="matcha">
+          <span class="swatch-preview swatch-matcha"></span>
+          <span class="swatch-name">Matcha Copper</span>
+        </button>
+        <button type="button" class="theme-swatch-card" data-theme="crimson">
+          <span class="swatch-preview swatch-crimson"></span>
+          <span class="swatch-name">Kyoto Neon</span>
+        </button>
+        <button type="button" class="theme-swatch-card" data-theme="daylight">
+          <span class="swatch-preview swatch-daylight"></span>
+          <span class="swatch-name">Opal Daylight</span>
+        </button>
+      </div>
+    </div>
 
     <!-- Branded Multi-Model Tab Switcher -->
     <nav class="engine-tabs" aria-label="AI Engine Switcher">
@@ -370,11 +417,12 @@
             <div class="setting-group">
               <label class="setting-title">Visual Theme</label>
               <select id="select-ui-theme" class="custom-select">
-                <option value="nebula">🌌 Aurora Nebula</option>
-                <option value="ocean">🌊 Cyber Ocean</option>
-                <option value="emerald">❇️ Emerald Prism</option>
-                <option value="sunset">🌅 Solar Dusk</option>
-                <option value="daylight">☀️ Daylight Frost</option>
+                <option value="horizon">🌅 Sunset Prism</option>
+                <option value="lagoon">🌊 Bioluminescent Lagoon</option>
+                <option value="champagne">🥂 Gold &amp; Noir</option>
+                <option value="matcha">🎋 Matcha Moss &amp; Copper</option>
+                <option value="crimson">⛩️ Kyoto Neon Noir</option>
+                <option value="daylight">🤍 Opal Silk Daylight</option>
               </select>
             </div>
           </div>

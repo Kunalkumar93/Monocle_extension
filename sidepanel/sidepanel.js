@@ -68,6 +68,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   const workspaceTray = document.getElementById('workspace-tray');
   const btnToggleContext = document.getElementById('btn-toggle-context');
   const btnThemeCycle = document.getElementById('btn-theme-cycle');
+  const themeGalleryPopover = document.getElementById('theme-gallery-popover');
+  const btnCloseThemeGallery = document.getElementById('btn-close-theme-gallery');
+  const themeSwatchCards = document.querySelectorAll('.theme-swatch-card');
+  const selectUiTheme = document.getElementById('select-ui-theme');
   const activeModelLabel = document.getElementById('active-model-label');
   const contextSizePill = document.getElementById('context-size-pill');
   const composerContextChip = document.getElementById('composer-context-chip');
@@ -76,26 +80,46 @@ document.addEventListener('DOMContentLoaded', async () => {
   const btnSettings = document.getElementById('btn-settings');
   const btnOpenExternal = document.getElementById('btn-open-external');
 
-  const STUDIO_THEMES = ['nebula', 'ocean', 'emerald', 'sunset', 'daylight'];
-  const THEME_LABELS = {
-    nebula: '🌌 Aurora Nebula',
-    ocean: '🌊 Cyber Ocean',
-    emerald: '❇️ Emerald Prism',
-    sunset: '🌅 Solar Dusk',
-    daylight: '☀️ Daylight Frost'
+  const STUDIO_THEMES = ['horizon', 'lagoon', 'champagne', 'matcha', 'crimson', 'daylight'];
+  const LEGACY_THEME_MAP = {
+    nebula: 'horizon',
+    ocean: 'lagoon',
+    emerald: 'matcha',
+    sunset: 'crimson',
+    daylight: 'daylight'
   };
-  let currentUiTheme = 'nebula';
+  const ALL_THEME_CLASSES = [...STUDIO_THEMES, ...Object.keys(LEGACY_THEME_MAP)];
+  const THEME_LABELS = {
+    horizon: '🌅 Sunset Prism',
+    lagoon: '🌊 Biolum Lagoon',
+    champagne: '🥂 Gold & Noir',
+    matcha: '🎋 Matcha Copper',
+    crimson: '⛩️ Kyoto Neon',
+    daylight: '🤍 Opal Daylight'
+  };
+  const CURRENT_THEME_VERSION = 2;
+  let currentUiTheme = 'horizon';
   let currentHasApiKey = false;
   let currentActiveModelName = 'auto';
 
+  function normalizeUiTheme(themeName) {
+    if (!themeName) return 'horizon';
+    if (STUDIO_THEMES.includes(themeName)) return themeName;
+    if (LEGACY_THEME_MAP[themeName]) return LEGACY_THEME_MAP[themeName];
+    return 'horizon';
+  }
+
   function applyUiTheme(themeName) {
-    const normalized = STUDIO_THEMES.includes(themeName) ? themeName : 'nebula';
+    const normalized = normalizeUiTheme(themeName);
     currentUiTheme = normalized;
-    STUDIO_THEMES.forEach(t => document.body.classList.remove(`theme-${t}`));
+    ALL_THEME_CLASSES.forEach(t => document.body.classList.remove(`theme-${t}`));
     document.body.classList.add(`theme-${normalized}`);
     if (selectUiTheme) selectUiTheme.value = normalized;
+    themeSwatchCards.forEach((card) => {
+      card.classList.toggle('active', card.getAttribute('data-theme') === normalized);
+    });
     if (btnThemeCycle) {
-      btnThemeCycle.title = `Theme: ${THEME_LABELS[normalized]} (click to cycle)`;
+      btnThemeCycle.title = `Theme: ${THEME_LABELS[normalized]} (click to choose)`;
     }
   }
 
@@ -117,12 +141,47 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   if (btnThemeCycle) {
-    btnThemeCycle.addEventListener('click', () => {
-      const idx = STUDIO_THEMES.indexOf(currentUiTheme);
-      const nextTheme = STUDIO_THEMES[(idx + 1) % STUDIO_THEMES.length];
+    btnThemeCycle.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (themeGalleryPopover) {
+        themeGalleryPopover.classList.toggle('open');
+      } else {
+        const idx = STUDIO_THEMES.indexOf(currentUiTheme);
+        const nextTheme = STUDIO_THEMES[(idx + 1) % STUDIO_THEMES.length];
+        applyUiTheme(nextTheme);
+        chrome.storage.local.set({ uiTheme: nextTheme, uiThemeVersion: CURRENT_THEME_VERSION });
+        showToast(`Theme: ${THEME_LABELS[nextTheme]}`);
+      }
+    });
+  }
+
+  if (btnCloseThemeGallery && themeGalleryPopover) {
+    btnCloseThemeGallery.addEventListener('click', () => {
+      themeGalleryPopover.classList.remove('open');
+    });
+  }
+
+  themeSwatchCards.forEach((card) => {
+    card.addEventListener('click', () => {
+      const nextTheme = normalizeUiTheme(card.getAttribute('data-theme'));
       applyUiTheme(nextTheme);
-      chrome.storage.local.set({ uiTheme: nextTheme });
+      chrome.storage.local.set({ uiTheme: nextTheme, uiThemeVersion: CURRENT_THEME_VERSION });
+      if (themeGalleryPopover) themeGalleryPopover.classList.remove('open');
       showToast(`Theme: ${THEME_LABELS[nextTheme]}`);
+    });
+  });
+
+  document.addEventListener('click', (e) => {
+    if (themeGalleryPopover && themeGalleryPopover.classList.contains('open')) {
+      if (!themeGalleryPopover.contains(e.target) && !btnThemeCycle?.contains(e.target)) {
+        themeGalleryPopover.classList.remove('open');
+      }
+    }
+  });
+
+  if (selectUiTheme) {
+    selectUiTheme.addEventListener('change', () => {
+      applyUiTheme(selectUiTheme.value);
     });
   }
 
@@ -159,13 +218,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   const selectGeminiModel = document.getElementById('select-gemini-model');
   const selectThinkingLevel = document.getElementById('select-thinking-level');
   const selectTargetLanguage = document.getElementById('select-target-language');
-  const selectUiTheme = document.getElementById('select-ui-theme');
-
-  if (selectUiTheme) {
-    selectUiTheme.addEventListener('change', () => {
-      applyUiTheme(selectUiTheme.value);
-    });
-  }
   const btnToggleKey = document.getElementById('btn-toggle-key-visibility');
   const btnTestKey = document.getElementById('btn-test-key');
   const geminiKeyStatus = document.getElementById('gemini-key-status');
@@ -253,12 +305,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     'lastSnipPayload',
     'pendingPdfCrop',
     'targetLanguage',
-    'uiTheme'
+    'uiTheme',
+    'uiThemeVersion'
   ]);
 
   if (storage.geminiApiKey) inputGeminiKey.value = storage.geminiApiKey;
   if (selectThinkingLevel) selectThinkingLevel.value = storage.thinkingLevel || 'LOW';
-  applyUiTheme(storage.uiTheme || 'nebula');
+  const initialTheme = normalizeUiTheme(storage.uiTheme || 'horizon');
+  applyUiTheme(initialTheme);
+  if (!storage.uiThemeVersion || storage.uiThemeVersion < CURRENT_THEME_VERSION) {
+    chrome.storage.local.set({ uiTheme: initialTheme, uiThemeVersion: CURRENT_THEME_VERSION });
+  }
   currentHasApiKey = Boolean(storage.geminiApiKey && storage.geminiApiKey.trim());
   currentActiveModelName = storage.workingGeminiModel || storage.geminiModel || 'auto';
   updateStatusIndicators();
@@ -1671,7 +1728,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const geminiModel = normalizeGeminiModelName(rawModel);
     const thinkingLevel = selectThinkingLevel ? selectThinkingLevel.value : 'LOW';
     const targetLanguage = selectTargetLanguage ? selectTargetLanguage.value : 'English';
-    const uiTheme = selectUiTheme ? selectUiTheme.value : currentUiTheme;
+    const uiTheme = normalizeUiTheme(selectUiTheme ? selectUiTheme.value : currentUiTheme);
     const customEndpoint = inputCustomUrl.value.trim();
     const defaultEngine = selectDefaultEngine.value;
 
@@ -1687,6 +1744,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       thinkingLevel,
       targetLanguage,
       uiTheme,
+      uiThemeVersion: CURRENT_THEME_VERSION,
       customEndpoint,
       defaultEngine
     });

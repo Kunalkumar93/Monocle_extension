@@ -1,22 +1,114 @@
 /* Monocle In-Page Styles (Applied inside Shadow DOM for complete CSS isolation) */
 
+:root,
 :host {
   all: initial;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   z-index: 2147483647;
+  --m-surface: linear-gradient(155deg, rgba(28, 12, 46, 0.94), rgba(14, 7, 26, 0.97));
+  --m-pill-bg: linear-gradient(135deg, rgba(27, 13, 46, 0.94), rgba(13, 6, 26, 0.96));
+  --m-header-bg: linear-gradient(135deg, rgba(244, 63, 94, 0.16), rgba(34, 211, 238, 0.08));
+  --m-border: rgba(251, 113, 133, 0.44);
+  --m-glow: rgba(244, 63, 94, 0.34);
+  --m-accent-grad: linear-gradient(135deg, #f43f5e 0%, #ec4899 52%, #f59e0b 100%);
+  --m-beam-grad: linear-gradient(90deg, #f43f5e, #f59e0b, #22d3ee);
+  --m-accent: #fb7185;
+  --m-cyan: #22d3ee;
+  --m-text: #fdf4ff;
+  --m-body-text: #f1d5eb;
+  --m-muted: #c4a7c8;
+  --m-input-bg: rgba(255, 255, 255, 0.07);
+  --m-chip-bg: rgba(255, 255, 255, 0.07);
 }
 
-/* Floating Action Pill — Obsidian Aurora Glass */
+:host([data-theme="lagoon"]) {
+  --m-surface: linear-gradient(155deg, rgba(6, 33, 45, 0.95), rgba(3, 18, 26, 0.97));
+  --m-pill-bg: linear-gradient(135deg, rgba(6, 33, 45, 0.94), rgba(3, 18, 26, 0.97));
+  --m-header-bg: linear-gradient(135deg, rgba(6, 182, 212, 0.16), rgba(52, 211, 153, 0.08));
+  --m-border: rgba(34, 211, 238, 0.46);
+  --m-glow: rgba(6, 182, 212, 0.34);
+  --m-accent-grad: linear-gradient(135deg, #0d9488 0%, #06b6d4 52%, #38bdf8 100%);
+  --m-beam-grad: linear-gradient(90deg, #0d9488, #06b6d4, #34d399);
+  --m-accent: #22d3ee;
+  --m-cyan: #34d399;
+  --m-text: #ecfeff;
+  --m-body-text: #bae6fd;
+  --m-muted: #7dd3fc;
+}
+
+:host([data-theme="champagne"]) {
+  --m-surface: linear-gradient(155deg, rgba(31, 22, 13, 0.95), rgba(16, 11, 6, 0.98));
+  --m-pill-bg: linear-gradient(135deg, rgba(31, 22, 13, 0.95), rgba(16, 11, 6, 0.97));
+  --m-header-bg: linear-gradient(135deg, rgba(245, 158, 11, 0.16), rgba(96, 165, 250, 0.08));
+  --m-border: rgba(251, 191, 36, 0.46);
+  --m-glow: rgba(245, 158, 11, 0.32);
+  --m-accent-grad: linear-gradient(135deg, #d97706 0%, #f59e0b 52%, #fb7185 100%);
+  --m-beam-grad: linear-gradient(90deg, #d97706, #fbbf24, #60a5fa);
+  --m-accent: #fbbf24;
+  --m-cyan: #60a5fa;
+  --m-text: #fefce8;
+  --m-body-text: #fde68a;
+  --m-muted: #d6bc8b;
+}
+
+:host([data-theme="matcha"]) {
+  --m-surface: linear-gradient(155deg, rgba(10, 32, 23, 0.95), rgba(5, 17, 12, 0.97));
+  --m-pill-bg: linear-gradient(135deg, rgba(10, 32, 23, 0.95), rgba(5, 17, 12, 0.97));
+  --m-header-bg: linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(251, 146, 60, 0.08));
+  --m-border: rgba(52, 211, 153, 0.46);
+  --m-glow: rgba(16, 185, 129, 0.32);
+  --m-accent-grad: linear-gradient(135deg, #059669 0%, #10b981 55%, #84cc16 100%);
+  --m-beam-grad: linear-gradient(90deg, #059669, #a3e635, #fb923c);
+  --m-accent: #34d399;
+  --m-cyan: #fb923c;
+  --m-text: #ecfdf5;
+  --m-body-text: #a7f3d0;
+  --m-muted: #86c7aa;
+}
+
+:host([data-theme="crimson"]) {
+  --m-surface: linear-gradient(155deg, rgba(24, 11, 21, 0.95), rgba(11, 5, 10, 0.98));
+  --m-pill-bg: linear-gradient(135deg, rgba(24, 11, 21, 0.95), rgba(11, 5, 10, 0.98));
+  --m-header-bg: linear-gradient(135deg, rgba(225, 29, 72, 0.18), rgba(34, 211, 238, 0.08));
+  --m-border: rgba(244, 63, 94, 0.48);
+  --m-glow: rgba(225, 29, 72, 0.36);
+  --m-accent-grad: linear-gradient(135deg, #e11d48 0%, #f43f5e 52%, #06b6d4 100%);
+  --m-beam-grad: linear-gradient(90deg, #e11d48, #f43f5e, #22d3ee);
+  --m-accent: #fb7185;
+  --m-cyan: #22d3ee;
+  --m-text: #fff1f2;
+  --m-body-text: #fecdd3;
+  --m-muted: #cca1ac;
+}
+
+:host([data-theme="daylight"]) {
+  --m-surface: linear-gradient(155deg, rgba(255, 249, 247, 0.96), rgba(245, 242, 255, 0.97));
+  --m-pill-bg: linear-gradient(135deg, rgba(255, 250, 248, 0.95), rgba(243, 240, 255, 0.96));
+  --m-header-bg: linear-gradient(135deg, rgba(251, 113, 133, 0.14), rgba(56, 189, 248, 0.12));
+  --m-border: rgba(225, 29, 72, 0.32);
+  --m-glow: rgba(147, 51, 234, 0.18);
+  --m-accent-grad: linear-gradient(135deg, #e11d48 0%, #9333ea 55%, #0284c7 100%);
+  --m-beam-grad: linear-gradient(90deg, #fb7185, #a855f7, #38bdf8);
+  --m-accent: #e11d48;
+  --m-cyan: #0284c7;
+  --m-text: #17122b;
+  --m-body-text: #2e2449;
+  --m-muted: #6b5f86;
+  --m-input-bg: rgba(109, 40, 217, 0.06);
+  --m-chip-bg: rgba(109, 40, 217, 0.07);
+}
+
+/* Floating Action Pill — Theme-Synced Optical Prism Glass */
 .omni-floating-pill {
   position: fixed;
   display: flex;
   align-items: center;
   gap: 5px;
-  background: linear-gradient(135deg, rgba(13, 18, 36, 0.94), rgba(7, 10, 22, 0.96));
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
-  border: 1px solid rgba(129, 140, 248, 0.34);
-  box-shadow: 0 16px 40px -6px rgba(0, 0, 0, 0.72), 0 0 24px -4px rgba(99, 102, 241, 0.36), 0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  background: var(--m-pill-bg);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  border: 1px solid var(--m-border);
+  box-shadow: 0 16px 40px -6px rgba(0, 0, 0, 0.56), 0 0 24px -4px var(--m-glow), inset 0 1px 0 rgba(255, 255, 255, 0.18);
   border-radius: 9999px;
   padding: 4px 6px;
   z-index: 2147483647;
@@ -24,7 +116,7 @@
   transform: translateY(6px) scale(0.96);
   pointer-events: none;
   transition: opacity 0.18s cubic-bezier(0.16, 1, 0.3, 1), transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
-  color: #f1f5f9;
+  color: var(--m-text);
   user-select: none;
 }
 
@@ -39,7 +131,7 @@
   align-items: center;
   gap: 6px;
   padding: 0 7px 0 3px;
-  border-right: 1px solid rgba(255, 255, 255, 0.1);
+  border-right: 1px solid var(--m-border);
   cursor: pointer;
 }
 
@@ -47,30 +139,28 @@
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #6366f1 0%, #7c3aed 55%, #0ea5e9 100%);
+  background: var(--m-accent-grad);
   color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
   font-size: 10px;
-  box-shadow: 0 2px 10px rgba(99, 102, 241, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  box-shadow: 0 2px 10px var(--m-glow), inset 0 1px 0 rgba(255, 255, 255, 0.4);
 }
 
 .omni-pill-title {
   font-size: 12px;
   font-weight: 700;
-  background: linear-gradient(135deg, #ffffff, #a5b4fc);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
+  color: var(--m-text);
 }
 
 .omni-btn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  color: #e2e8f0;
+  background: var(--m-chip-bg);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  color: var(--m-text);
   padding: 5px 10px;
   border-radius: 9999px;
   font-size: 11.5px;
@@ -81,21 +171,21 @@
 }
 
 .omni-btn:hover {
-  background: rgba(99, 102, 241, 0.24);
-  border-color: rgba(129, 140, 248, 0.5);
-  color: #ffffff;
+  background: var(--m-header-bg);
+  border-color: var(--m-border);
   transform: translateY(-1px);
 }
 
 .omni-btn-primary {
-  background: linear-gradient(135deg, #6366f1 0%, #7c3aed 55%, #0ea5e9 100%);
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: var(--m-accent-grad);
+  border: 1px solid rgba(255, 255, 255, 0.24);
   color: #ffffff;
-  box-shadow: 0 2px 10px rgba(99, 102, 241, 0.4);
+  box-shadow: 0 2px 10px var(--m-glow);
 }
 
 .omni-btn-primary:hover {
-  box-shadow: 0 4px 14px rgba(99, 102, 241, 0.6);
+  box-shadow: 0 4px 14px var(--m-glow);
+  color: #ffffff;
 }
 
 .omni-btn-translate {
@@ -159,11 +249,11 @@
   position: fixed;
   width: 396px;
   max-width: 92vw;
-  background: linear-gradient(165deg, rgba(13, 18, 36, 0.96), rgba(7, 10, 22, 0.98));
-  backdrop-filter: blur(26px);
-  -webkit-backdrop-filter: blur(26px);
-  border: 1px solid rgba(129, 140, 248, 0.34);
-  box-shadow: 0 26px 60px -10px rgba(0, 0, 0, 0.82), 0 0 36px -8px rgba(99, 102, 241, 0.28), 0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  background: var(--m-surface);
+  backdrop-filter: blur(26px) saturate(165%);
+  -webkit-backdrop-filter: blur(26px) saturate(165%);
+  border: 1px solid var(--m-border);
+  box-shadow: 0 26px 60px -10px rgba(0, 0, 0, 0.65), 0 0 36px -8px var(--m-glow), inset 0 1px 0 rgba(255, 255, 255, 0.16);
   border-radius: 16px;
   overflow: hidden;
   z-index: 2147483647;
@@ -171,7 +261,7 @@
   transform: translateY(8px) scale(0.97);
   pointer-events: none;
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  color: #e2e8f0;
+  color: var(--m-body-text);
 }
 
 .omni-popover::before {
@@ -180,9 +270,9 @@
   top: 0;
   left: 0;
   right: 0;
-  height: 2px;
-  background: linear-gradient(90deg, #6366f1, #a855f7, #06b6d4);
-  opacity: 0.9;
+  height: 2.5px;
+  background: var(--m-beam-grad);
+  opacity: 0.95;
   pointer-events: none;
 }
 
@@ -197,8 +287,8 @@
   align-items: center;
   justify-content: space-between;
   padding: 11px 14px;
-  background: linear-gradient(135deg, rgba(99, 102, 241, 0.12), rgba(14, 165, 233, 0.06));
-  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  background: var(--m-header-bg);
+  border-bottom: 1px solid var(--m-border);
   cursor: move;
   user-select: none;
 }
@@ -210,9 +300,9 @@
 }
 
 .omni-mini-btn {
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  color: #e5e7eb;
+  background: var(--m-chip-bg);
+  border: 1px solid var(--m-border);
+  color: var(--m-text);
   padding: 4px 9px;
   border-radius: 6px;
   font-size: 11px;
@@ -220,9 +310,9 @@
   cursor: pointer;
 }
 .omni-mini-btn:hover {
-  background: rgba(99, 102, 241, 0.28);
-  border-color: #818cf8;
-  color: #ffffff;
+  background: var(--m-header-bg);
+  border-color: var(--m-accent);
+  color: var(--m-text);
 }
 
 .omni-popover-header-left {
@@ -231,7 +321,7 @@
   gap: 8px;
   font-size: 13px;
   font-weight: 600;
-  color: #f3f4f6;
+  color: var(--m-text);
 }
 
 .omni-popover-actions {
@@ -243,7 +333,7 @@
 .omni-icon-btn {
   background: transparent;
   border: none;
-  color: #9ca3af;
+  color: var(--m-muted);
   width: 26px;
   height: 26px;
   border-radius: 6px;
@@ -256,8 +346,8 @@
 }
 
 .omni-icon-btn:hover {
-  background: rgba(99, 102, 241, 0.24);
-  color: #ffffff;
+  background: var(--m-header-bg);
+  color: var(--m-text);
 }
 
 .omni-popover-body {
@@ -266,7 +356,7 @@
   overflow-y: auto;
   font-size: 13.5px;
   line-height: 1.6;
-  color: #d1d5db;
+  color: var(--m-body-text);
 }
 
 .omni-popover-body::-webkit-scrollbar {
