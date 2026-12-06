@@ -250,6 +250,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   let activeEngine = 'fast-ai';
   let currentContextText = '';
+  let lastContextCustomLabel = null;
   let chatHistory = [];
   let activeStreamPort = null;
   let isStreaming = false;
@@ -478,8 +479,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // 3. Context Bar Handling
-  let lastContextCustomLabel = null;
-
   function refreshComposerChip() {
     if (!composerContextChip) return;
     if (currentContextText) {
