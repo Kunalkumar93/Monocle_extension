@@ -132,13 +132,15 @@ document.addEventListener('DOMContentLoaded', async () => {
       helpDesc: 'Generate at build.nvidia.com/settings/api-keys with "Public API Endpoints" enabled (secret starts with "nvapi-...").',
       keyPlaceholder: 'nvapi-...',
       baseUrl: 'https://integrate.api.nvidia.com/v1',
-      defaultModel: 'nvidia/llama-3.3-nemotron-super-49b-v1.5',
+      defaultModel: 'nvidia/nemotron-3.5-lightning-30b-a3b',
       presets: [
-        'nvidia/llama-3.3-nemotron-super-49b-v1.5',
+        'nvidia/nemotron-3.5-lightning-30b-a3b',
+        'nvidia/nemotron-3.5-super-vl-120b-a12b',
         'nvidia/nemotron-3-nano-30b-a3b',
+        'meta/llama-3.3-70b-instruct',
         'meta/llama-3.1-70b-instruct',
         'meta/llama-3.1-8b-instruct',
-        'qwen/qwen2.5-coder-32b-instruct',
+        'qwen/qwen3-coder-480b-a35b-instruct',
         'deepseek-ai/deepseek-r1',
         'meta/llama-3.2-90b-vision-instruct'
       ],
@@ -474,6 +476,22 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
+  function isInvalidOrRetiredProviderModel(providerId, rawModel) {
+    const clean = (rawModel || '').trim();
+    if (!clean) return false;
+    if (providerId === 'nvidia') {
+      if (/^(nvidiabuild-|nvapi-)/i.test(clean)) return true;
+      if (clean.toLowerCase() === 'nvidia/llama-3.3-nemotron-super-49b-v1.5') return true;
+    }
+    return false;
+  }
+
+  function sanitizeProviderModelInput(providerId, rawModel, fallbackModel = '') {
+    const clean = (rawModel || '').trim();
+    if (!clean || isInvalidOrRetiredProviderModel(providerId, clean)) return fallbackModel;
+    return clean;
+  }
+
   function loadProfileIntoEditor(profile) {
     if (!profile) {
       editingProfileId = null;
@@ -497,11 +515,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       renderProviderSettingsSection('gemini');
     } else {
       const meta = PROVIDER_META[provId];
+      const cleanModel = sanitizeProviderModelInput(provId, profile.model, meta.defaultModel || '');
       draftProviderConfigs[provId] = {
         ...(draftProviderConfigs[provId] || {}),
         apiKey: profile.apiKey || '',
         baseUrl: profile.baseUrl || meta.baseUrl || '',
-        model: profile.model || meta.defaultModel || ''
+        model: cleanModel
       };
       renderProviderSettingsSection(provId);
     }
@@ -731,7 +750,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!selectProviderModel) return;
     const meta = PROVIDER_META[providerId] || PROVIDER_META['custom-api'];
     const presets = Array.isArray(meta.presets) ? meta.presets : [];
-    const merged = [...new Set([...presets, ...(Array.isArray(discoveredList) ? discoveredList : [])].filter(Boolean))];
+    const safeDiscovered = Array.isArray(discoveredList)
+      ? discoveredList.filter(m => m && !isInvalidOrRetiredProviderModel(providerId, m))
+      : [];
+    const merged = [...new Set([...presets, ...safeDiscovered].filter(Boolean))];
 
     selectProviderModel.innerHTML = '';
     for (const m of merged) {
@@ -745,7 +767,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     customOpt.textContent = '✏️ Enter Custom Model ID...';
     selectProviderModel.appendChild(customOpt);
 
-    const targetModel = (selectedModel || meta.defaultModel || '').trim();
+    const targetModel = sanitizeProviderModelInput(providerId, selectedModel, meta.defaultModel || '');
     if (targetModel && merged.includes(targetModel)) {
       selectProviderModel.value = targetModel;
       if (inputProviderCustomModel) {
@@ -2362,7 +2384,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const apiKey = sanitizeKeyInput(inputProviderApiKey?.value);
     const baseUrl = (inputProviderBaseUrl?.value || meta.baseUrl || '').trim();
-    const model = getSelectedProviderModelValue() || meta.defaultModel || '';
+    const rawEnteredModel = getSelectedProviderModelValue();
+    const model = sanitizeProviderModelInput(providerId, rawEnteredModel, meta.defaultModel || '');
     const isLocal = isLocalUrlString(baseUrl);
 
     if (!apiKey && !(providerId === 'custom-api' && isLocal)) {
@@ -2478,7 +2501,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         inputProviderApiKey.value = apiKey;
       }
       const baseUrl = (inputProviderBaseUrl?.value || meta.baseUrl || '').trim();
-      const model = getSelectedProviderModelValue() || meta.defaultModel || '';
+      const rawModel = getSelectedProviderModelValue();
+      const isBadModel = isInvalidOrRetiredProviderModel(providerId, rawModel);
+      if (isBadModel) {
+        populateCustomProviderModels(providerId, draftProviderConfigs[providerId]?.discoveredModels || [], meta.defaultModel || '');
+      }
+      const model = isBadModel ? '' : rawModel;
       const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)/i.test(baseUrl);
 
       if (!apiKey && !(providerId === 'custom-api' && isLocal)) {
@@ -2540,6 +2568,16 @@ document.addEventListener('DOMContentLoaded', async () => {
             savedProviderConfigs[providerId] = draftProviderConfigs[providerId];
             populateCustomProviderModels(providerId, res.models, res.verifiedModel || model);
           } else {
+            if (Array.isArray(res?.models) && res.models.length > 0) {
+              const prevDraft = draftProviderConfigs[providerId] || {};
+              draftProviderConfigs[providerId] = {
+                ...prevDraft,
+                apiKey,
+                baseUrl,
+                discoveredModels: res.models
+              };
+              populateCustomProviderModels(providerId, res.models, res.models[0]);
+            }
             if (providerKeyStatus) {
               providerKeyStatus.style.color = '#f87171';
               providerKeyStatus.textContent = `⚠️ ${(res && res.error) || `Could not verify ${meta.label} connection.`}`;

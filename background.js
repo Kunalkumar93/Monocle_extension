@@ -341,7 +341,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'TEST_PROVIDER_KEY') {
     testProviderConnection(message)
       .then((res) => sendResponse({ success: true, ...res }))
-      .catch((err) => sendResponse({ success: false, error: err.message }));
+      .catch((err) => sendResponse({
+        success: false,
+        error: err.message,
+        models: Array.isArray(err.discoveredModels) ? err.discoveredModels : []
+      }));
     return true;
   }
 
@@ -1452,13 +1456,15 @@ const AI_PROVIDERS = {
     label: 'NVIDIA NIM',
     protocol: 'openai',
     baseUrl: 'https://integrate.api.nvidia.com/v1',
-    defaultModel: 'nvidia/llama-3.3-nemotron-super-49b-v1.5',
+    defaultModel: 'nvidia/nemotron-3.5-lightning-30b-a3b',
     fallbackModels: [
-      'nvidia/llama-3.3-nemotron-super-49b-v1.5',
+      'nvidia/nemotron-3.5-lightning-30b-a3b',
       'nvidia/nemotron-3-nano-30b-a3b',
+      'nvidia/nemotron-3.5-super-vl-120b-a12b',
+      'meta/llama-3.3-70b-instruct',
       'meta/llama-3.1-70b-instruct',
       'meta/llama-3.1-8b-instruct',
-      'qwen/qwen2.5-coder-32b-instruct',
+      'qwen/qwen3-coder-480b-a35b-instruct',
       'deepseek-ai/deepseek-r1'
     ]
   },
@@ -1520,6 +1526,23 @@ function sanitizeApiKey(rawKey) {
   return k;
 }
 
+function isInvalidOrRetiredModel(providerId, rawModel) {
+  const m = (rawModel || '').trim();
+  if (!m) return true;
+  if (providerId === 'nvidia') {
+    // Catch NVIDIA key labels/secrets pasted into Custom Model ID or retired super-49b-v1.5 (EOL 2026-08-26)
+    if (/^(nvidiabuild-|nvapi-)/i.test(m)) return true;
+    if (m.toLowerCase() === 'nvidia/llama-3.3-nemotron-super-49b-v1.5') return true;
+  }
+  return false;
+}
+
+function resolveEffectiveProviderModel(providerId, rawModel, fallbackDefault = '') {
+  const m = (rawModel || '').trim();
+  if (isInvalidOrRetiredModel(providerId, m)) return fallbackDefault;
+  return m;
+}
+
 function getActiveProviderConfig(storage) {
   const profiles = Array.isArray(storage?.apiProfiles) ? storage.apiProfiles : [];
   if (storage?.activeProfileId && profiles.length > 0) {
@@ -1547,7 +1570,7 @@ function getActiveProviderConfig(storage) {
         profileName: activeProf.name || meta.label,
         baseUrl: normalizeBaseUrl(activeProf.baseUrl, meta.baseUrl),
         apiKey: sanitizeApiKey(activeProf.apiKey),
-        model: (activeProf.model || meta.defaultModel || '').trim()
+        model: resolveEffectiveProviderModel(providerId, activeProf.model, meta.defaultModel || '')
       };
     }
   }
@@ -1568,7 +1591,7 @@ function getActiveProviderConfig(storage) {
   }
   const saved = (storage?.providerConfigs && storage.providerConfigs[providerId]) || {};
   const baseUrl = normalizeBaseUrl(saved.baseUrl, meta.baseUrl);
-  const model = (saved.model || meta.defaultModel || '').trim();
+  const model = resolveEffectiveProviderModel(providerId, saved.model, meta.defaultModel || '');
   return {
     providerId,
     label: meta.label,
@@ -1684,8 +1707,27 @@ function classifyProviderHttpError(label, status, errMessage, isVision = false) 
     err.isModelUnavailable = true;
     return err;
   }
+  if (
+    status === 410 ||
+    lower.includes('end of life') ||
+    lower.includes('no longer available') ||
+    lower.includes('deprecated') ||
+    lower.includes('retired') ||
+    lower.includes('decommissioned') ||
+    lower.includes('model_not_found') ||
+    lower.includes('invalid model')
+  ) {
+    const err = new Error(`${label} model is retired or unavailable (${msg || `HTTP ${status}`}). Try 🔍 Test in ⚙️ Settings to pick an active model from your account.`);
+    err.isModelUnavailable = true;
+    return err;
+  }
   if (isVision && (status === 400 || status === 422) && (lower.includes('image') || lower.includes('vision') || lower.includes('multimodal') || lower.includes('content'))) {
     const err = new Error(`The selected ${label} model rejected the image input (${msg || `HTTP ${status}`}). Try a vision-capable model like gpt-4o-mini, claude-sonnet-4, meta/llama-3.2-90b-vision-instruct, or Gemini.`);
+    return err;
+  }
+  if (lower.includes('does not support')) {
+    const err = new Error(`${label} model unavailable (${msg || `HTTP ${status}`}).`);
+    err.isModelUnavailable = true;
     return err;
   }
   return new Error(`${label} API error (${msg || `HTTP ${status}`})`);
@@ -1916,8 +1958,8 @@ async function executeOpenAICompatStream(cfg, opts) {
     if (!err.isModelUnavailable || opts.signal?.aborted) throw err;
     const discovered = await discoverOpenAICompatModels(cfg);
     const fallbacks = [...new Set([...discovered, ...(AI_PROVIDERS[cfg.providerId]?.fallbackModels || [])])]
-      .filter(m => m && m !== cfg.model)
-      .slice(0, 3);
+      .filter(m => m && m !== cfg.model && !isInvalidOrRetiredModel(cfg.providerId, m))
+      .slice(0, 5);
     for (const altModel of fallbacks) {
       if (opts.signal?.aborted) throw err;
       try {
@@ -1974,8 +2016,8 @@ async function callOpenAICompatSync(cfg, opts) {
     if (!err.isModelUnavailable || opts.signal?.aborted) throw err;
     const discovered = await discoverOpenAICompatModels(cfg);
     const fallbacks = [...new Set([...discovered, ...(AI_PROVIDERS[cfg.providerId]?.fallbackModels || [])])]
-      .filter(m => m && m !== cfg.model)
-      .slice(0, 3);
+      .filter(m => m && m !== cfg.model && !isInvalidOrRetiredModel(cfg.providerId, m))
+      .slice(0, 5);
     for (const altModel of fallbacks) {
       if (opts.signal?.aborted) throw err;
       try {
@@ -2138,13 +2180,15 @@ async function callAnthropicSync(cfg, { promptText, history, cleanBase64, mimeTy
 function rankOpenAiCompatModel(id, providerId) {
   const l = (id || '').toLowerCase();
   if (providerId === 'nvidia') {
-    if (l.startsWith('nvidia/llama-3.3-nemotron')) return 1000;
-    if (l.startsWith('nvidia/nemotron-3')) return 950;
+    if (l.startsWith('nvidia/nemotron-3.5-lightning')) return 1020;
+    if (l.startsWith('nvidia/nemotron-3.5')) return 1010;
+    if (l.startsWith('nvidia/nemotron-3')) return 980;
     if (l.startsWith('nvidia/')) return 900;
     if (l.startsWith('meta/llama-3.3')) return 880;
+    if (l.startsWith('nvidia/llama-3.3-nemotron')) return 850;
     if (l.startsWith('meta/llama-3.1-70b')) return 860;
     if (l.startsWith('meta/llama-3')) return 840;
-    if (l.startsWith('qwen/qwen2.5-coder') || l.startsWith('qwen/qwen3')) return 800;
+    if (l.startsWith('qwen/qwen3') || l.startsWith('qwen/qwen2.5-coder')) return 820;
     if (l.startsWith('deepseek-ai/')) return 780;
     if (l.startsWith('google/gemma')) return 740;
     if (l.startsWith('mistralai/')) return 700;
@@ -2156,6 +2200,7 @@ function rankOpenAiCompatModel(id, providerId) {
 function isUsableOpenAiModelId(id) {
   const l = (id || '').toLowerCase();
   if (!l) return false;
+  if (l === 'nvidia/llama-3.3-nemotron-super-49b-v1.5') return false;
   return !/(whisper|tts|dall-e|embedding|embed|rerank|moderation|guard|shield|babbage|davinci|realtime|audio|transcribe|sora|omni-moderation|parse|deplot|kosmos|nvclip|paligemma|vila|canary|parakeet|usd|riva|street|corrdiff|fourcastnet|diffdock|molmim|protein)/.test(l);
 }
 
@@ -2234,28 +2279,34 @@ async function testProviderConnection(req) {
   }
 
   const models = await discoverOpenAICompatModels(cfg);
+  const initialModel = resolveEffectiveProviderModel(providerId, req.model, '');
   const candidates = [...new Set([
-    cfg.model,
+    initialModel,
+    ...models.slice(0, 10),
     ...(meta.fallbackModels || []),
-    ...models.slice(0, 8),
     meta.defaultModel
-  ].filter(Boolean))];
+  ].filter(m => m && !isInvalidOrRetiredModel(providerId, m)))];
 
   let verifiedModel = null;
   let lastErr = null;
-  for (const cand of candidates.slice(0, 6)) {
+  for (const cand of candidates.slice(0, 8)) {
     try {
       await attemptOpenAICompatSyncOnce(cfg, cand, { promptText: 'Reply with OK.', history: [], maxTokens: 16 });
       verifiedModel = cand;
       break;
     } catch (e) {
-      if (e.isFatalAuthError || e.isRateLimit) throw e;
+      if (e.isFatalAuthError || e.isRateLimit) {
+        if (!e.isFatalAuthError) e.discoveredModels = models;
+        throw e;
+      }
       lastErr = e;
       if (!e.isModelUnavailable) break;
     }
   }
   if (!verifiedModel) {
-    throw lastErr || new Error(`Could not verify ${cfg.label} model.`);
+    const finalErr = lastErr || new Error(`Could not verify ${cfg.label} model.`);
+    finalErr.discoveredModels = models;
+    throw finalErr;
   }
 
   const latencyMs = Date.now() - t0;
