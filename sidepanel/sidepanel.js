@@ -129,21 +129,21 @@ document.addEventListener('DOMContentLoaded', async () => {
       label: 'NVIDIA NIM',
       icon: '🟢',
       keyTitle: 'NVIDIA NIM API Key',
-      helpDesc: 'Requires the secret key starting with "nvapi-..." (not the key nickname like NVIDIABuild-...).',
+      helpDesc: 'Generate at build.nvidia.com/settings/api-keys with "Public API Endpoints" enabled (secret starts with "nvapi-...").',
       keyPlaceholder: 'nvapi-...',
       baseUrl: 'https://integrate.api.nvidia.com/v1',
-      defaultModel: 'meta/llama-3.1-70b-instruct',
+      defaultModel: 'nvidia/llama-3.3-nemotron-super-49b-v1.5',
       presets: [
-        'meta/llama-3.1-70b-instruct',
         'nvidia/llama-3.3-nemotron-super-49b-v1.5',
         'nvidia/nemotron-3-nano-30b-a3b',
+        'meta/llama-3.1-70b-instruct',
         'meta/llama-3.1-8b-instruct',
         'qwen/qwen2.5-coder-32b-instruct',
         'deepseek-ai/deepseek-r1',
         'meta/llama-3.2-90b-vision-instruct'
       ],
       keyLinkUrl: 'https://build.nvidia.com/settings/api-keys',
-      keyLinkText: '🔑 Copy Secret Token (nvapi-...) on build.nvidia.com ↗'
+      keyLinkText: '🔑 Generate Key (Enable "Public API Endpoints") on build.nvidia.com ↗'
     },
     openai: {
       label: 'OpenAI',
@@ -775,13 +775,22 @@ document.addEventListener('DOMContentLoaded', async () => {
     return (selectProviderModel.value || '').trim();
   }
 
+  function sanitizeKeyInput(rawKey) {
+    return (rawKey || '')
+      .replace(/[\u200B-\u200D\uFEFF\r\n]/g, '')
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, '')
+      .replace(/^Bearer\s+/i, '')
+      .trim();
+  }
+
   function flushCurrentProviderDraft() {
     if (!editingProviderId || editingProviderId === 'gemini') return;
     const meta = PROVIDER_META[editingProviderId] || PROVIDER_META['custom-api'];
     const prev = draftProviderConfigs[editingProviderId] || {};
     draftProviderConfigs[editingProviderId] = {
       ...prev,
-      apiKey: (inputProviderApiKey?.value || '').trim(),
+      apiKey: sanitizeKeyInput(inputProviderApiKey?.value),
       baseUrl: (inputProviderBaseUrl?.value || meta.baseUrl || '').trim(),
       model: getSelectedProviderModelValue() || meta.defaultModel || ''
     };
@@ -2351,7 +2360,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       };
     }
 
-    const apiKey = (inputProviderApiKey?.value || '').trim();
+    const apiKey = sanitizeKeyInput(inputProviderApiKey?.value);
     const baseUrl = (inputProviderBaseUrl?.value || meta.baseUrl || '').trim();
     const model = getSelectedProviderModelValue() || meta.defaultModel || '';
     const isLocal = isLocalUrlString(baseUrl);
@@ -2464,7 +2473,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     btnTestProviderKey.addEventListener('click', () => {
       const providerId = selectApiProvider ? selectApiProvider.value : editingProviderId;
       const meta = PROVIDER_META[providerId] || PROVIDER_META['custom-api'];
-      const apiKey = (inputProviderApiKey?.value || '').trim();
+      const apiKey = sanitizeKeyInput(inputProviderApiKey?.value);
+      if (inputProviderApiKey && inputProviderApiKey.value !== apiKey) {
+        inputProviderApiKey.value = apiKey;
+      }
       const baseUrl = (inputProviderBaseUrl?.value || meta.baseUrl || '').trim();
       const model = getSelectedProviderModelValue() || meta.defaultModel || '';
       const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)/i.test(baseUrl);

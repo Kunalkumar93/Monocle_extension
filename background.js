@@ -1452,11 +1452,11 @@ const AI_PROVIDERS = {
     label: 'NVIDIA NIM',
     protocol: 'openai',
     baseUrl: 'https://integrate.api.nvidia.com/v1',
-    defaultModel: 'meta/llama-3.1-70b-instruct',
+    defaultModel: 'nvidia/llama-3.3-nemotron-super-49b-v1.5',
     fallbackModels: [
-      'meta/llama-3.1-70b-instruct',
       'nvidia/llama-3.3-nemotron-super-49b-v1.5',
       'nvidia/nemotron-3-nano-30b-a3b',
+      'meta/llama-3.1-70b-instruct',
       'meta/llama-3.1-8b-instruct',
       'qwen/qwen2.5-coder-32b-instruct',
       'deepseek-ai/deepseek-r1'
@@ -1513,6 +1513,13 @@ function isLocalEndpointUrl(url) {
   return /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::|\/|$)/i.test(url || '');
 }
 
+function sanitizeApiKey(rawKey) {
+  let k = (rawKey || '').replace(/[\u200B-\u200D\uFEFF\r\n]/g, '').trim();
+  k = k.replace(/^["'`]+|["'`]+$/g, '').trim();
+  k = k.replace(/^Bearer\s+/i, '').trim();
+  return k;
+}
+
 function getActiveProviderConfig(storage) {
   const profiles = Array.isArray(storage?.apiProfiles) ? storage.apiProfiles : [];
   if (storage?.activeProfileId && profiles.length > 0) {
@@ -1527,7 +1534,7 @@ function getActiveProviderConfig(storage) {
           protocol: 'gemini',
           profileId: activeProf.id,
           profileName: activeProf.name || meta.label,
-          apiKey: (activeProf.apiKey || '').trim(),
+          apiKey: sanitizeApiKey(activeProf.apiKey),
           model: (activeProf.model || storage?.geminiModel || 'auto').trim(),
           thinkingLevel: activeProf.thinkingLevel || storage?.thinkingLevel || 'LOW'
         };
@@ -1539,7 +1546,7 @@ function getActiveProviderConfig(storage) {
         profileId: activeProf.id,
         profileName: activeProf.name || meta.label,
         baseUrl: normalizeBaseUrl(activeProf.baseUrl, meta.baseUrl),
-        apiKey: (activeProf.apiKey || '').trim(),
+        apiKey: sanitizeApiKey(activeProf.apiKey),
         model: (activeProf.model || meta.defaultModel || '').trim()
       };
     }
@@ -1554,7 +1561,7 @@ function getActiveProviderConfig(storage) {
       label: meta.label,
       protocol: 'gemini',
       profileId: null,
-      apiKey: (storage?.geminiApiKey || '').trim(),
+      apiKey: sanitizeApiKey(storage?.geminiApiKey),
       model: storage?.geminiModel || 'auto',
       thinkingLevel: storage?.thinkingLevel || 'LOW'
     };
@@ -1568,7 +1575,7 @@ function getActiveProviderConfig(storage) {
     protocol: meta.protocol,
     profileId: null,
     baseUrl,
-    apiKey: (saved.apiKey || '').trim(),
+    apiKey: sanitizeApiKey(saved.apiKey),
     model
   };
 }
@@ -1589,6 +1596,8 @@ function recordProfileUsage(profileId, err = null) {
         const msg = (err.message || '').toLowerCase();
         if (err.isRateLimit || /429|quota|rate limit|credit balance|402/.test(msg)) {
           cur.lastError = 'Limit / Quota hit';
+        } else if (err.isForbidden || /403|authorisation failed|authorization failed|public api endpoints/.test(msg)) {
+          cur.lastError = 'No Inference Perm';
         } else if (err.isFatalAuthError || /401|invalid.*key|unauthorized/.test(msg)) {
           cur.lastError = 'Invalid Key';
         } else {
@@ -1645,8 +1654,19 @@ function classifyProviderHttpError(label, status, errMessage, isVision = false) 
   const lower = msg.toLowerCase();
 
   if (status === 401 || lower.includes('invalid_api_key') || lower.includes('incorrect api key') || lower.includes('authentication_error') || lower.includes('unauthorized')) {
-    const err = new Error(`Invalid or expired ${label} API key. Switch keys in header or update in ⚙️ Settings.`);
+    const err = new Error(`Invalid or expired ${label} API key (${msg || 'HTTP 401'}). Switch keys in header or update in ⚙️ Settings.`);
     err.isFatalAuthError = true;
+    return err;
+  }
+  if (status === 403 || lower.includes('authorisation failed') || lower.includes('authorization failed')) {
+    const isNvidiaMsg = label === 'NVIDIA NIM';
+    const detailText = isNvidiaMsg
+      ? `NVIDIA NIM authorization failed ("${msg || 'Authorisation failed'}" HTTP 403). Your NVIDIA key needs the "Public API Endpoints" permission for inference — generate a fresh nvapi-... key with "Public API Endpoints" checked at build.nvidia.com/settings/api-keys (or check org verification / help@build.nvidia.com).`
+      : `${label} authorization failed (${msg || 'HTTP 403'}). Check API key permissions or model access.`;
+    const err = new Error(detailText);
+    err.isForbidden = true;
+    err.isModelUnavailable = isNvidiaMsg;
+    if (!isNvidiaMsg) err.isFatalAuthError = true;
     return err;
   }
   if (status === 402 || lower.includes('insufficient_quota') || lower.includes('credit balance is too low') || lower.includes('credits')) {
@@ -2191,7 +2211,7 @@ async function testProviderConnection(req) {
     label: meta.label,
     protocol: meta.protocol,
     baseUrl: normalizeBaseUrl(req.baseUrl, meta.baseUrl),
-    apiKey: (req.apiKey || '').trim(),
+    apiKey: sanitizeApiKey(req.apiKey),
     model: (req.model || meta.defaultModel || '').trim()
   };
 
@@ -2216,14 +2236,14 @@ async function testProviderConnection(req) {
   const models = await discoverOpenAICompatModels(cfg);
   const candidates = [...new Set([
     cfg.model,
-    ...models.slice(0, 6),
     ...(meta.fallbackModels || []),
+    ...models.slice(0, 8),
     meta.defaultModel
   ].filter(Boolean))];
 
   let verifiedModel = null;
   let lastErr = null;
-  for (const cand of candidates.slice(0, 5)) {
+  for (const cand of candidates.slice(0, 6)) {
     try {
       await attemptOpenAICompatSyncOnce(cfg, cand, { promptText: 'Reply with OK.', history: [], maxTokens: 16 });
       verifiedModel = cand;
