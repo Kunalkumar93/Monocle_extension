@@ -99,8 +99,82 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
   const CURRENT_THEME_VERSION = 2;
   let currentUiTheme = 'horizon';
+  let currentApiProvider = 'gemini';
   let currentHasApiKey = false;
   let currentActiveModelName = 'auto';
+  let savedProviderConfigs = {};
+  let draftProviderConfigs = {};
+  let editingProviderId = 'gemini';
+
+  const PROVIDER_META = {
+    gemini: { label: 'Gemini' },
+    openai: {
+      label: 'OpenAI',
+      keyTitle: 'OpenAI API Key',
+      helpDesc: 'Use GPT-4o mini, GPT-4o, GPT-4.1, or o4-mini with live streaming & vision.',
+      keyPlaceholder: 'sk-...',
+      baseUrl: 'https://api.openai.com/v1',
+      defaultModel: 'gpt-4o-mini',
+      presets: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1', 'o4-mini'],
+      keyLinkUrl: 'https://platform.openai.com/api-keys',
+      keyLinkText: '🔑 Get OpenAI API Key ↗'
+    },
+    anthropic: {
+      label: 'Claude',
+      keyTitle: 'Anthropic Claude API Key',
+      helpDesc: 'Use Claude Sonnet 4 / 3.7 / Haiku with streaming & vision support.',
+      keyPlaceholder: 'sk-ant-...',
+      baseUrl: 'https://api.anthropic.com/v1',
+      defaultModel: 'claude-sonnet-4-20250514',
+      presets: ['claude-sonnet-4-20250514', 'claude-3-7-sonnet-latest', 'claude-3-5-haiku-latest'],
+      keyLinkUrl: 'https://console.anthropic.com/settings/keys',
+      keyLinkText: '🔑 Get Anthropic API Key ↗'
+    },
+    groq: {
+      label: 'Groq',
+      keyTitle: 'Groq API Key',
+      helpDesc: 'Ultra-fast inference with generous free tier (Llama 3.3, Llama 4 Scout).',
+      keyPlaceholder: 'gsk_...',
+      baseUrl: 'https://api.groq.com/openai/v1',
+      defaultModel: 'llama-3.3-70b-versatile',
+      presets: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'meta-llama/llama-4-scout-17b-16e-instruct'],
+      keyLinkUrl: 'https://console.groq.com/keys',
+      keyLinkText: '🔑 Get Free Groq API Key ↗'
+    },
+    openrouter: {
+      label: 'OpenRouter',
+      keyTitle: 'OpenRouter API Key',
+      helpDesc: 'Single key unlocks 200+ free & frontier models (DeepSeek, Claude, Llama, GPT).',
+      keyPlaceholder: 'sk-or-v1-...',
+      baseUrl: 'https://openrouter.ai/api/v1',
+      defaultModel: 'openrouter/auto',
+      presets: ['openrouter/auto', 'deepseek/deepseek-chat-v3-0324:free', 'google/gemini-2.5-flash', 'anthropic/claude-sonnet-4'],
+      keyLinkUrl: 'https://openrouter.ai/keys',
+      keyLinkText: '🔑 Get OpenRouter API Key ↗'
+    },
+    deepseek: {
+      label: 'DeepSeek',
+      keyTitle: 'DeepSeek API Key',
+      helpDesc: 'Fast reasoning & coding via DeepSeek Chat / Reasoner.',
+      keyPlaceholder: 'sk-...',
+      baseUrl: 'https://api.deepseek.com/v1',
+      defaultModel: 'deepseek-chat',
+      presets: ['deepseek-chat', 'deepseek-reasoner'],
+      keyLinkUrl: 'https://platform.deepseek.com/api_keys',
+      keyLinkText: '🔑 Get DeepSeek API Key ↗'
+    },
+    'custom-api': {
+      label: 'Custom API',
+      keyTitle: 'Custom OpenAI-Compatible API Key',
+      helpDesc: 'Connect Together, Mistral, xAI Grok, Perplexity API, vLLM, LM Studio, or Ollama.',
+      keyPlaceholder: 'API key (optional for local Ollama)',
+      baseUrl: 'http://localhost:11434/v1',
+      defaultModel: 'llama3.2',
+      presets: ['llama3.2', 'qwen2.5-coder:7b', 'mistral-small-latest', 'grok-3-mini'],
+      keyLinkUrl: 'https://ollama.com',
+      keyLinkText: '📘 Local Ollama URL: http://localhost:11434/v1 ↗'
+    }
+  };
 
   function normalizeUiTheme(themeName) {
     if (!themeName) return 'horizon';
@@ -123,20 +197,37 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
+  function syncActiveProviderTelemetry(stateObj) {
+    const rawProv = stateObj?.activeApiProvider || 'gemini';
+    currentApiProvider = PROVIDER_META[rawProv] ? rawProv : 'gemini';
+    if (currentApiProvider === 'gemini') {
+      currentHasApiKey = Boolean(stateObj?.geminiApiKey && stateObj.geminiApiKey.trim());
+      currentActiveModelName = stateObj?.workingGeminiModel || stateObj?.geminiModel || 'auto';
+    } else {
+      const cfg = (stateObj?.providerConfigs && stateObj.providerConfigs[currentApiProvider]) || {};
+      const meta = PROVIDER_META[currentApiProvider];
+      const baseUrl = (cfg.baseUrl || meta.baseUrl || '').trim();
+      const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)/i.test(baseUrl);
+      currentHasApiKey = Boolean((cfg.apiKey && cfg.apiKey.trim()) || isLocal);
+      currentActiveModelName = (cfg.model || meta.defaultModel || '').trim();
+    }
+  }
+
   function updateStatusIndicators() {
+    const meta = PROVIDER_META[currentApiProvider] || PROVIDER_META.gemini;
     const displayModel = (!currentActiveModelName || currentActiveModelName === 'auto')
-      ? 'Auto-Discovery'
+      ? (currentApiProvider === 'gemini' ? 'Auto-Discovery' : (meta.defaultModel || 'Model'))
       : currentActiveModelName;
     if (activeModelLabel) {
       activeModelLabel.textContent = currentHasApiKey
-        ? `⚡ ${displayModel} Ready`
-        : '🔑 Add Free Gemini Key';
+        ? `⚡ ${displayModel} • ${meta.label}`
+        : `🔑 Add ${meta.label} Key`;
     }
     const keyLabelEl = document.getElementById('welcome-key-label');
     if (keyLabelEl) {
       keyLabelEl.textContent = currentHasApiKey
-        ? `Gemini API Connected • ${displayModel}`
-        : 'Configure Free Google Gemini API Key';
+        ? `${meta.label} API Connected • ${displayModel}`
+        : 'Add AI API Key (Gemini Free, OpenAI, Claude, Custom)';
     }
   }
 
@@ -204,7 +295,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     } else if (e.target.closest('#btn-welcome-snip')) {
       btnSnipTool?.click();
     } else if (e.target.closest('#btn-welcome-settings')) {
-      settingsModal?.classList.add('active');
+      openSettingsModal();
     }
   });
 
@@ -212,6 +303,19 @@ document.addEventListener('DOMContentLoaded', async () => {
   const settingsModal = document.getElementById('settings-modal');
   const btnCloseSettings = document.getElementById('btn-close-settings');
   const btnSaveSettings = document.getElementById('btn-save-settings');
+  const selectApiProvider = document.getElementById('select-api-provider');
+  const geminiSettingsSection = document.getElementById('gemini-settings-section');
+  const customProviderSection = document.getElementById('custom-provider-section');
+  const providerKeyTitle = document.getElementById('provider-key-title');
+  const providerHelpDesc = document.getElementById('provider-help-desc');
+  const inputProviderApiKey = document.getElementById('input-provider-api-key');
+  const btnToggleProviderKey = document.getElementById('btn-toggle-provider-key');
+  const btnTestProviderKey = document.getElementById('btn-test-provider-key');
+  const providerKeyStatus = document.getElementById('provider-key-status');
+  const providerKeyLink = document.getElementById('provider-key-link');
+  const inputProviderBaseUrl = document.getElementById('input-provider-base-url');
+  const selectProviderModel = document.getElementById('select-provider-model');
+  const inputProviderCustomModel = document.getElementById('input-provider-custom-model');
   const inputGeminiKey = document.getElementById('input-gemini-key');
   const inputCustomUrl = document.getElementById('input-custom-url');
   const selectDefaultEngine = document.getElementById('select-default-engine');
@@ -222,6 +326,122 @@ document.addEventListener('DOMContentLoaded', async () => {
   const btnTestKey = document.getElementById('btn-test-key');
   const geminiKeyStatus = document.getElementById('gemini-key-status');
   const sideToast = document.getElementById('side-toast');
+
+  function populateCustomProviderModels(providerId, discoveredList, selectedModel) {
+    if (!selectProviderModel) return;
+    const meta = PROVIDER_META[providerId] || PROVIDER_META['custom-api'];
+    const presets = Array.isArray(meta.presets) ? meta.presets : [];
+    const merged = [...new Set([...presets, ...(Array.isArray(discoveredList) ? discoveredList : [])].filter(Boolean))];
+
+    selectProviderModel.innerHTML = '';
+    for (const m of merged) {
+      const opt = document.createElement('option');
+      opt.value = m;
+      opt.textContent = m;
+      selectProviderModel.appendChild(opt);
+    }
+    const customOpt = document.createElement('option');
+    customOpt.value = '__custom__';
+    customOpt.textContent = '✏️ Enter Custom Model ID...';
+    selectProviderModel.appendChild(customOpt);
+
+    const targetModel = (selectedModel || meta.defaultModel || '').trim();
+    if (targetModel && merged.includes(targetModel)) {
+      selectProviderModel.value = targetModel;
+      if (inputProviderCustomModel) {
+        inputProviderCustomModel.style.display = 'none';
+        inputProviderCustomModel.value = '';
+      }
+    } else if (targetModel) {
+      selectProviderModel.value = '__custom__';
+      if (inputProviderCustomModel) {
+        inputProviderCustomModel.style.display = 'block';
+        inputProviderCustomModel.value = targetModel;
+      }
+    } else if (merged.length > 0) {
+      selectProviderModel.value = merged[0];
+      if (inputProviderCustomModel) {
+        inputProviderCustomModel.style.display = 'none';
+        inputProviderCustomModel.value = '';
+      }
+    }
+  }
+
+  function getSelectedProviderModelValue() {
+    if (!selectProviderModel) return '';
+    if (selectProviderModel.value === '__custom__') {
+      return (inputProviderCustomModel?.value || '').trim();
+    }
+    return (selectProviderModel.value || '').trim();
+  }
+
+  function flushCurrentProviderDraft() {
+    if (!editingProviderId || editingProviderId === 'gemini') return;
+    const meta = PROVIDER_META[editingProviderId] || PROVIDER_META['custom-api'];
+    const prev = draftProviderConfigs[editingProviderId] || {};
+    draftProviderConfigs[editingProviderId] = {
+      ...prev,
+      apiKey: (inputProviderApiKey?.value || '').trim(),
+      baseUrl: (inputProviderBaseUrl?.value || meta.baseUrl || '').trim(),
+      model: getSelectedProviderModelValue() || meta.defaultModel || ''
+    };
+  }
+
+  function renderProviderSettingsSection(providerId) {
+    const normalized = PROVIDER_META[providerId] ? providerId : 'gemini';
+    editingProviderId = normalized;
+    if (selectApiProvider) selectApiProvider.value = normalized;
+
+    if (normalized === 'gemini') {
+      if (geminiSettingsSection) geminiSettingsSection.style.display = 'flex';
+      if (customProviderSection) customProviderSection.style.display = 'none';
+      return;
+    }
+
+    if (geminiSettingsSection) geminiSettingsSection.style.display = 'none';
+    if (customProviderSection) customProviderSection.style.display = 'flex';
+
+    const meta = PROVIDER_META[normalized];
+    const saved = draftProviderConfigs[normalized] || savedProviderConfigs[normalized] || {};
+    if (providerKeyTitle) providerKeyTitle.textContent = meta.keyTitle;
+    if (providerHelpDesc) providerHelpDesc.textContent = meta.helpDesc;
+    if (inputProviderApiKey) {
+      inputProviderApiKey.placeholder = meta.keyPlaceholder;
+      inputProviderApiKey.value = saved.apiKey || '';
+      inputProviderApiKey.type = 'password';
+    }
+    if (inputProviderBaseUrl) {
+      inputProviderBaseUrl.placeholder = meta.baseUrl;
+      inputProviderBaseUrl.value = saved.baseUrl || meta.baseUrl || '';
+    }
+    if (providerKeyLink) {
+      providerKeyLink.href = meta.keyLinkUrl;
+      providerKeyLink.textContent = meta.keyLinkText;
+    }
+    if (providerKeyStatus) {
+      providerKeyStatus.style.display = 'none';
+      providerKeyStatus.textContent = '';
+    }
+    populateCustomProviderModels(normalized, saved.discoveredModels, saved.model || meta.defaultModel);
+  }
+
+  if (selectApiProvider) {
+    selectApiProvider.addEventListener('change', () => {
+      flushCurrentProviderDraft();
+      renderProviderSettingsSection(selectApiProvider.value);
+    });
+  }
+
+  if (selectProviderModel && inputProviderCustomModel) {
+    selectProviderModel.addEventListener('change', () => {
+      if (selectProviderModel.value === '__custom__') {
+        inputProviderCustomModel.style.display = 'block';
+        inputProviderCustomModel.focus();
+      } else {
+        inputProviderCustomModel.style.display = 'none';
+      }
+    });
+  }
 
   // In-Panel PDF Cropper Elements
   const pdfCropModal = document.getElementById('pdf-crop-modal');
@@ -293,6 +513,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Load User Settings & Initial State
   const storage = await chrome.storage.local.get([
+    'activeApiProvider',
+    'providerConfigs',
     'geminiApiKey',
     'geminiModel',
     'workingGeminiModel',
@@ -312,13 +534,18 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   if (storage.geminiApiKey) inputGeminiKey.value = storage.geminiApiKey;
   if (selectThinkingLevel) selectThinkingLevel.value = storage.thinkingLevel || 'LOW';
+  savedProviderConfigs = (storage.providerConfigs && typeof storage.providerConfigs === 'object')
+    ? JSON.parse(JSON.stringify(storage.providerConfigs))
+    : {};
+  draftProviderConfigs = JSON.parse(JSON.stringify(savedProviderConfigs));
+
   const initialTheme = normalizeUiTheme(storage.uiTheme || 'horizon');
   applyUiTheme(initialTheme);
   if (!storage.uiThemeVersion || storage.uiThemeVersion < CURRENT_THEME_VERSION) {
     chrome.storage.local.set({ uiTheme: initialTheme, uiThemeVersion: CURRENT_THEME_VERSION });
   }
-  currentHasApiKey = Boolean(storage.geminiApiKey && storage.geminiApiKey.trim());
-  currentActiveModelName = storage.workingGeminiModel || storage.geminiModel || 'auto';
+  syncActiveProviderTelemetry(storage);
+  renderProviderSettingsSection(currentApiProvider);
   updateStatusIndicators();
 
   function populateModelOptions(modelsList, selectedValue) {
@@ -394,7 +621,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
 
       if (action === 'OPEN_SETTINGS') {
-        settingsModal.classList.add('active');
+        openSettingsModal();
       } else if (action === 'EXPLAIN' && storage.currentContext.text) {
         switchEngine('fast-ai');
         const prompt = `Please provide a crystal-clear, structured explanation of the following excerpt.\n\nStructure your answer as:\n### 💡 Plain-English Summary\n1 to 2 clear, accessible sentences anyone can understand.\n\n### 🔍 Key Concepts & Takeaways\n• 2 to 3 bullet points breaking down what it means and how it works.\n\nExcerpt:\n"""\n${storage.currentContext.text}\n"""`;
@@ -1486,9 +1713,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function getBotHeaderHtml() {
+    const meta = PROVIDER_META[currentApiProvider] || PROVIDER_META.gemini;
     const modelLabel = (!currentActiveModelName || currentActiveModelName === 'auto')
-      ? 'Gemini Auto'
-      : currentActiveModelName;
+      ? (currentApiProvider === 'gemini' ? 'Gemini Auto' : (meta.defaultModel || 'Model'))
+      : `${meta.label} • ${currentActiveModelName}`;
     return `<div class="bot-msg-header"><span>✦ Monocle AI</span><span>${escapeHtml(modelLabel)}</span></div>`;
   }
 
@@ -1659,9 +1887,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   // 6. Settings Modal
-  btnSettings.addEventListener('click', () => {
+  function openSettingsModal() {
+    draftProviderConfigs = JSON.parse(JSON.stringify(savedProviderConfigs || {}));
+    renderProviderSettingsSection(currentApiProvider);
     settingsModal.classList.add('active');
-  });
+  }
+
+  btnSettings.addEventListener('click', openSettingsModal);
 
   btnCloseSettings.addEventListener('click', () => {
     settingsModal.classList.remove('active');
@@ -1676,6 +1908,81 @@ document.addEventListener('DOMContentLoaded', async () => {
   btnToggleKey.addEventListener('click', () => {
     inputGeminiKey.type = inputGeminiKey.type === 'password' ? 'text' : 'password';
   });
+
+  if (btnToggleProviderKey && inputProviderApiKey) {
+    btnToggleProviderKey.addEventListener('click', () => {
+      inputProviderApiKey.type = inputProviderApiKey.type === 'password' ? 'text' : 'password';
+    });
+  }
+
+  if (btnTestProviderKey) {
+    btnTestProviderKey.addEventListener('click', () => {
+      const providerId = selectApiProvider ? selectApiProvider.value : editingProviderId;
+      const meta = PROVIDER_META[providerId] || PROVIDER_META['custom-api'];
+      const apiKey = (inputProviderApiKey?.value || '').trim();
+      const baseUrl = (inputProviderBaseUrl?.value || meta.baseUrl || '').trim();
+      const model = getSelectedProviderModelValue() || meta.defaultModel || '';
+      const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)/i.test(baseUrl);
+
+      if (!apiKey && !(providerId === 'custom-api' && isLocal)) {
+        if (providerKeyStatus) {
+          providerKeyStatus.style.display = 'block';
+          providerKeyStatus.style.color = '#f87171';
+          providerKeyStatus.textContent = `⚠️ Please enter a ${meta.label} API key first.`;
+        }
+        return;
+      }
+
+      btnTestProviderKey.disabled = true;
+      btnTestProviderKey.textContent = '...';
+      if (providerKeyStatus) {
+        providerKeyStatus.style.display = 'block';
+        providerKeyStatus.style.color = '#a5b4fc';
+        providerKeyStatus.textContent = `Testing ${meta.label} connection & fetching models...`;
+      }
+
+      chrome.runtime.sendMessage(
+        { type: 'TEST_PROVIDER_KEY', provider: providerId, apiKey, baseUrl, model },
+        (res) => {
+          btnTestProviderKey.disabled = false;
+          btnTestProviderKey.textContent = '🔍 Test';
+
+          if (chrome.runtime.lastError) {
+            if (providerKeyStatus) {
+              providerKeyStatus.style.color = '#f87171';
+              providerKeyStatus.textContent = `⚠️ ${chrome.runtime.lastError.message}`;
+            }
+            return;
+          }
+
+          if (res && res.success) {
+            const latencyLabel = res.latencyMs ? ` (${res.latencyMs}ms)` : '';
+            const countLabel = Array.isArray(res.models) && res.models.length > 0 ? ` • ${res.models.length} models unlocked` : '';
+            if (providerKeyStatus) {
+              providerKeyStatus.style.color = '#34d399';
+              providerKeyStatus.textContent = `✅ Verified ${meta.label}! Active model: ${res.verifiedModel}${latencyLabel}${countLabel}`;
+            }
+            if (res.baseUrl && inputProviderBaseUrl) inputProviderBaseUrl.value = res.baseUrl;
+            const prevDraft = draftProviderConfigs[providerId] || {};
+            draftProviderConfigs[providerId] = {
+              ...prevDraft,
+              apiKey,
+              baseUrl: res.baseUrl || baseUrl,
+              model: res.verifiedModel || model,
+              discoveredModels: res.models || []
+            };
+            savedProviderConfigs[providerId] = draftProviderConfigs[providerId];
+            populateCustomProviderModels(providerId, res.models, res.verifiedModel || model);
+          } else {
+            if (providerKeyStatus) {
+              providerKeyStatus.style.color = '#f87171';
+              providerKeyStatus.textContent = `⚠️ ${(res && res.error) || `Could not verify ${meta.label} connection.`}`;
+            }
+          }
+        }
+      );
+    });
+  }
 
   // Test Gemini Key, Verify Live Generation & Auto-Discover Models
   btnTestKey.addEventListener('click', () => {
@@ -1708,9 +2015,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         const latencyLabel = res.latencyMs ? ` (${res.latencyMs}ms)` : '';
         geminiKeyStatus.textContent = `✅ Verified! Active model: ${res.verifiedModel}${latencyLabel} • ${res.models.length} models unlocked.`;
 
-        currentHasApiKey = true;
-        currentActiveModelName = res.verifiedModel || currentActiveModelName;
-        updateStatusIndicators();
+        if (currentApiProvider === 'gemini') {
+          currentHasApiKey = true;
+          currentActiveModelName = res.verifiedModel || currentActiveModelName;
+          updateStatusIndicators();
+        }
 
         const currentVal = selectGeminiModel ? selectGeminiModel.value : 'auto';
         populateModelOptions(res.models, currentVal || 'auto');
@@ -1722,6 +2031,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   btnSaveSettings.addEventListener('click', async () => {
+    flushCurrentProviderDraft();
+    const activeApiProvider = selectApiProvider ? (PROVIDER_META[selectApiProvider.value] ? selectApiProvider.value : 'gemini') : currentApiProvider;
     const geminiApiKey = inputGeminiKey.value.trim();
     const rawModel = selectGeminiModel ? selectGeminiModel.value : 'auto';
     const geminiModel = normalizeGeminiModelName(rawModel);
@@ -1731,6 +2042,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     const customEndpoint = inputCustomUrl.value.trim();
     const defaultEngine = selectDefaultEngine.value;
 
+    savedProviderConfigs = JSON.parse(JSON.stringify(draftProviderConfigs || {}));
+
     if (customEndpoint) {
       APP_URLS.custom = customEndpoint;
     }
@@ -1738,6 +2051,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     await chrome.storage.local.remove(['workingGeminiModel']);
 
     await chrome.storage.local.set({
+      activeApiProvider,
+      providerConfigs: savedProviderConfigs,
       geminiApiKey,
       geminiModel,
       thinkingLevel,
@@ -1749,12 +2064,17 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
     applyUiTheme(uiTheme);
-    currentHasApiKey = Boolean(geminiApiKey);
-    currentActiveModelName = geminiModel;
+    syncActiveProviderTelemetry({
+      activeApiProvider,
+      providerConfigs: savedProviderConfigs,
+      geminiApiKey,
+      geminiModel
+    });
     updateStatusIndicators();
 
     settingsModal.classList.remove('active');
-    showToast('Settings saved successfully!');
+    const provLabel = PROVIDER_META[activeApiProvider]?.label || 'AI';
+    showToast(`Saved! Active Fast AI: ${provLabel}`);
   });
 
   // 7. Toast helper
@@ -1774,7 +2094,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       updateContextDisplay(message.text);
     }
     if (message.type === 'OPEN_SETTINGS') {
-      settingsModal.classList.add('active');
+      openSettingsModal();
     }
     if (message.type === 'OPEN_PDF_CROP_MODAL' && message.payload) {
       chrome.storage.local.remove('pendingPdfCrop');
@@ -1847,7 +2167,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     if (e.target.closest('.msg-open-settings-btn')) {
       e.stopPropagation();
-      settingsModal.classList.add('active');
+      openSettingsModal();
       return;
     }
 
@@ -1877,16 +2197,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (area === 'local' && changes.uiTheme?.newValue) {
       applyUiTheme(changes.uiTheme.newValue);
     }
-    if (area === 'local' && (changes.workingGeminiModel || changes.geminiModel || changes.geminiApiKey)) {
-      if (changes.geminiApiKey) {
-        currentHasApiKey = Boolean(changes.geminiApiKey.newValue && changes.geminiApiKey.newValue.trim());
+    if (area === 'local' && (changes.activeApiProvider || changes.providerConfigs || changes.workingGeminiModel || changes.geminiModel || changes.geminiApiKey)) {
+      if (changes.providerConfigs?.newValue && typeof changes.providerConfigs.newValue === 'object') {
+        savedProviderConfigs = JSON.parse(JSON.stringify(changes.providerConfigs.newValue));
       }
-      if (changes.workingGeminiModel?.newValue) {
-        currentActiveModelName = changes.workingGeminiModel.newValue;
-      } else if (changes.geminiModel) {
-        currentActiveModelName = changes.geminiModel.newValue || 'auto';
-      }
-      updateStatusIndicators();
+      chrome.storage.local.get(['activeApiProvider', 'providerConfigs', 'geminiApiKey', 'geminiModel', 'workingGeminiModel'], (latest) => {
+        syncActiveProviderTelemetry(latest);
+        updateStatusIndicators();
+      });
     }
   });
 

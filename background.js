@@ -338,6 +338,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === 'TEST_PROVIDER_KEY') {
+    testProviderConnection(message)
+      .then((res) => sendResponse({ success: true, ...res }))
+      .catch((err) => sendResponse({ success: false, error: err.message }));
+    return true;
+  }
+
   if (message.type === 'CHECK_FILE_ACCESS') {
     chrome.extension.isAllowedFileSchemeAccess((isAllowed) => {
       sendResponse({ isAllowed: !!isAllowed });
@@ -427,16 +434,9 @@ chrome.runtime.onConnect.addListener((port) => {
 
 // Central streaming dispatcher
 async function handleStreamingRequest(request, onChunk, signal) {
-  const {
-    geminiApiKey,
-    geminiModel,
-    thinkingLevel,
-    targetLanguage,
-    customEndpoint,
-    lastEngine,
-    defaultEngine,
-    selectedEngine
-  } = await chrome.storage.local.get([
+  const storage = await chrome.storage.local.get([
+    'activeApiProvider',
+    'providerConfigs',
     'geminiApiKey',
     'geminiModel',
     'thinkingLevel',
@@ -447,37 +447,86 @@ async function handleStreamingRequest(request, onChunk, signal) {
     'selectedEngine'
   ]);
 
+  const {
+    geminiApiKey,
+    geminiModel,
+    thinkingLevel,
+    targetLanguage,
+    customEndpoint,
+    lastEngine,
+    defaultEngine,
+    selectedEngine
+  } = storage;
+
   const activeTargetLang = request.targetLanguage || targetLanguage || 'English';
   const activeThinking = (thinkingLevel || 'LOW').toUpperCase();
+  const providerCfg = getActiveProviderConfig(storage);
 
-  // 1. Vision Streaming
+  // Build normalized prompt text for both single-turn and multi-turn providers
+  let fullPrompt = '';
+  let imageDataUrl = null;
+  let cleanBase64 = null;
+  let mimeType = 'image/png';
+
   if (request.isVision && request.base64Image) {
-    if (!geminiApiKey || !geminiApiKey.trim()) {
-      throw new Error('Please enter your free Google Gemini API key in ⚙️ Settings to analyze diagrams and formulas.');
-    }
-    const cleanBase64 = request.base64Image.replace(/^data:image\/[a-z]+;base64,/, '');
-    const visionPrompt =
+    imageDataUrl = request.base64Image.startsWith('data:')
+      ? request.base64Image
+      : `data:image/png;base64,${request.base64Image}`;
+    const mimeMatch = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,/);
+    if (mimeMatch) mimeType = mimeMatch[1];
+    cleanBase64 = imageDataUrl.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+    fullPrompt =
       request.prompt ||
       'Analyze this technical diagram, chart, or mathematical formula. Break down its components, flow, meaning, and key concepts in clear, structured markdown:';
+  } else if (request.isTranslation) {
+    fullPrompt = buildTranslationPrompt(request.text || '', activeTargetLang);
+  } else if (request.prompt && request.text) {
+    fullPrompt = request.prompt.includes(request.text)
+      ? request.prompt
+      : `${request.prompt}\n\nSelected text:\n"""\n${request.text}\n"""`;
+  } else {
+    fullPrompt = request.prompt || request.text || '';
+  }
 
+  // Route to third-party or custom API provider when selected
+  if (providerCfg.providerId !== 'gemini') {
+    assertProviderReady(providerCfg);
+    if (providerCfg.protocol === 'anthropic') {
+      return await executeAnthropicStream(providerCfg, {
+        promptText: fullPrompt,
+        history: request.isVision ? [] : request.history,
+        cleanBase64,
+        mimeType,
+        onChunk,
+        signal
+      });
+    }
+    return await executeOpenAICompatStream(providerCfg, {
+      promptText: fullPrompt,
+      history: request.isVision ? [] : request.history,
+      imageDataUrl,
+      onChunk,
+      signal
+    });
+  }
+
+  // 1. Gemini Vision Streaming
+  if (request.isVision && cleanBase64) {
+    if (!geminiApiKey || !geminiApiKey.trim()) {
+      throw new Error('Please enter an API key (Google Gemini, OpenAI, Claude, or Custom API) in ⚙️ Settings to analyze diagrams and formulas.');
+    }
     const visionContents = [
       {
         role: 'user',
         parts: [
-          {
-            inlineData: {
-              mimeType: 'image/png',
-              data: cleanBase64
-            }
-          },
-          { text: visionPrompt }
+          { inlineData: { mimeType, data: cleanBase64 } },
+          { text: fullPrompt }
         ]
       }
     ];
-
     return await executeGeminiStream(geminiApiKey.trim(), {
       contents: visionContents,
-      promptText: visionPrompt,
+      promptText: fullPrompt,
       imageBase64: cleanBase64,
       preferredModel: geminiModel,
       thinkingLevel: activeThinking,
@@ -486,21 +535,7 @@ async function handleStreamingRequest(request, onChunk, signal) {
     });
   }
 
-  // 2. Multilingual Translation or Text Prompt
-  let fullPrompt = '';
-  if (request.isTranslation) {
-    fullPrompt = buildTranslationPrompt(request.text || '', activeTargetLang);
-  } else if (request.prompt && request.text) {
-    if (request.prompt.includes(request.text)) {
-      fullPrompt = request.prompt;
-    } else {
-      fullPrompt = `${request.prompt}\n\nSelected text:\n"""\n${request.text}\n"""`;
-    }
-  } else {
-    fullPrompt = request.prompt || request.text || '';
-  }
-
-  // Build multi-turn contents array if history is supplied
+  // 2. Build Gemini multi-turn contents array if history is supplied
   const contents = [];
   if (Array.isArray(request.history) && request.history.length > 0) {
     for (const turn of request.history.slice(-8)) {
@@ -543,7 +578,7 @@ async function handleStreamingRequest(request, onChunk, signal) {
     });
   }
 
-  // 4. Custom endpoint (Ollama / OpenAI-compatible / Local HTTP)
+  // 4. Legacy custom HTTP endpoint fallback (Ollama / local server URL in Web Custom App field)
   const isCustomPreferred =
     customEndpoint &&
     customEndpoint.trim() &&
@@ -571,7 +606,7 @@ async function streamSimulatedFallback(text, prompt, onChunk, signal) {
 }
 
 // Monocle Developer & Knowledge System Instruction
-const MONOCLE_SYSTEM_TEXT = `You are Monocle AI, an expert AI reading companion and senior software engineer powered by Google Gemini.
+const MONOCLE_SYSTEM_TEXT = `You are Monocle AI, an expert AI reading companion and senior software engineer.
 Your mission is to provide direct, accurate, high-value answers.
 
 CRITICAL INSTRUCTIONS FOR CODE & PROGRAMMING:
@@ -1383,23 +1418,614 @@ async function callGeminiNonStreaming(apiKey, contents, promptText, imageBase64,
   throw new Error(formatFriendlyApiError(errors));
 }
 
+// =========================================================================
+// Multi-Provider AI API Support (OpenAI, Anthropic Claude, Groq, OpenRouter, DeepSeek, Custom)
+// =========================================================================
+
+const AI_PROVIDERS = {
+  gemini: { label: 'Google Gemini', protocol: 'gemini' },
+  openai: {
+    label: 'OpenAI',
+    protocol: 'openai',
+    baseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4o-mini'
+  },
+  anthropic: {
+    label: 'Anthropic Claude',
+    protocol: 'anthropic',
+    baseUrl: 'https://api.anthropic.com/v1',
+    defaultModel: 'claude-sonnet-4-20250514'
+  },
+  groq: {
+    label: 'Groq',
+    protocol: 'openai',
+    baseUrl: 'https://api.groq.com/openai/v1',
+    defaultModel: 'llama-3.3-70b-versatile'
+  },
+  openrouter: {
+    label: 'OpenRouter',
+    protocol: 'openai',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    defaultModel: 'openrouter/auto'
+  },
+  deepseek: {
+    label: 'DeepSeek',
+    protocol: 'openai',
+    baseUrl: 'https://api.deepseek.com/v1',
+    defaultModel: 'deepseek-chat'
+  },
+  'custom-api': {
+    label: 'Custom API',
+    protocol: 'openai',
+    baseUrl: 'http://localhost:11434/v1',
+    defaultModel: 'llama3.2'
+  }
+};
+
+function normalizeBaseUrl(rawUrl, fallbackUrl = '') {
+  let u = (rawUrl || fallbackUrl || '').trim().replace(/\/+$/, '');
+  if (!u) return '';
+  if (!/^https?:\/\//i.test(u)) {
+    u = /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])/i.test(u) ? `http://${u}` : `https://${u}`;
+  }
+  return u;
+}
+
+function isLocalEndpointUrl(url) {
+  return /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::|\/|$)/i.test(url || '');
+}
+
+function getActiveProviderConfig(storage) {
+  const rawId = storage?.activeApiProvider || 'gemini';
+  const providerId = AI_PROVIDERS[rawId] ? rawId : 'gemini';
+  const meta = AI_PROVIDERS[providerId];
+  if (providerId === 'gemini') {
+    return {
+      providerId: 'gemini',
+      label: meta.label,
+      protocol: 'gemini',
+      apiKey: (storage?.geminiApiKey || '').trim(),
+      model: storage?.geminiModel || 'auto'
+    };
+  }
+  const saved = (storage?.providerConfigs && storage.providerConfigs[providerId]) || {};
+  const baseUrl = normalizeBaseUrl(saved.baseUrl, meta.baseUrl);
+  const model = (saved.model || meta.defaultModel || '').trim();
+  return {
+    providerId,
+    label: meta.label,
+    protocol: meta.protocol,
+    baseUrl,
+    apiKey: (saved.apiKey || '').trim(),
+    model
+  };
+}
+
+function assertProviderReady(cfg) {
+  if (!cfg.baseUrl) {
+    throw new Error(`Please set the API Base URL for ${cfg.label} in ⚙️ Settings.`);
+  }
+  if (!cfg.apiKey && !(cfg.providerId === 'custom-api' && isLocalEndpointUrl(cfg.baseUrl))) {
+    throw new Error(`Please enter your ${cfg.label} API key in ⚙️ Settings.`);
+  }
+  if (!cfg.model && !cfg.baseUrl.includes('/api/')) {
+    throw new Error(`Please choose or enter a Model ID for ${cfg.label} in ⚙️ Settings.`);
+  }
+}
+
+function classifyProviderHttpError(label, status, errMessage, isVision = false) {
+  const msg = (errMessage || '').trim();
+  const lower = msg.toLowerCase();
+
+  if (status === 401 || lower.includes('invalid_api_key') || lower.includes('incorrect api key') || lower.includes('authentication_error') || lower.includes('unauthorized')) {
+    const err = new Error(`Invalid or expired ${label} API key. Open ⚙️ Settings to update it.`);
+    err.isFatalAuthError = true;
+    return err;
+  }
+  if (status === 402 || lower.includes('insufficient_quota') || lower.includes('credit balance is too low')) {
+    return new Error(`${label} billing/credit limit reached (${msg || `HTTP ${status}`}).`);
+  }
+  if (status === 429 || lower.includes('rate_limit') || lower.includes('rate limit')) {
+    return new Error(`${label} rate limit reached (HTTP 429). Wait a moment and retry.`);
+  }
+  if (status === 404) {
+    return new Error(`${label} model or endpoint URL not found (HTTP 404): ${msg || 'Check Base URL and Model ID in ⚙️ Settings.'}`);
+  }
+  if (isVision && status === 400 && (lower.includes('image') || lower.includes('vision') || lower.includes('multimodal') || lower.includes('content'))) {
+    return new Error(`The selected ${label} model rejected the image input (${msg || 'HTTP 400'}). Try a vision-capable model like gpt-4o-mini, claude-sonnet-4, or Gemini.`);
+  }
+  return new Error(`${label} API error (${msg || `HTTP ${status}`})`);
+}
+
+function buildOpenAiEndpoints(baseUrl) {
+  const clean = normalizeBaseUrl(baseUrl);
+  if (/\/api\/(chat|generate)$/i.test(clean)) {
+    return { isOllamaNative: true, chatUrl: clean, modelsUrl: '' };
+  }
+  if (/\/chat\/completions$/i.test(clean)) {
+    return {
+      isOllamaNative: false,
+      chatUrl: clean,
+      modelsUrl: clean.replace(/\/chat\/completions$/i, '/models')
+    };
+  }
+  return {
+    isOllamaNative: false,
+    chatUrl: `${clean}/chat/completions`,
+    modelsUrl: `${clean}/models`
+  };
+}
+
+function buildOpenAiHeaders(providerId, apiKey) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  if (providerId === 'openrouter') headers['X-Title'] = 'Monocle';
+  return headers;
+}
+
+function buildOpenAiMessages(promptText, history = [], imageDataUrl = null) {
+  const messages = [{ role: 'system', content: MONOCLE_SYSTEM_TEXT }];
+  if (Array.isArray(history)) {
+    for (const turn of history.slice(-8)) {
+      if (turn && turn.text && (turn.role === 'user' || turn.role === 'model')) {
+        messages.push({
+          role: turn.role === 'model' ? 'assistant' : 'user',
+          content: turn.text
+        });
+      }
+    }
+  }
+  if (imageDataUrl) {
+    messages.push({
+      role: 'user',
+      content: [
+        { type: 'text', text: promptText },
+        { type: 'image_url', image_url: { url: imageDataUrl } }
+      ]
+    });
+  } else {
+    messages.push({ role: 'user', content: promptText });
+  }
+  return messages;
+}
+
+function extractOpenAiDeltaText(parsed) {
+  const choice = parsed?.choices?.[0];
+  const delta = choice?.delta;
+  if (!delta) return '';
+  if (typeof delta.content === 'string') return delta.content;
+  if (Array.isArray(delta.content)) {
+    return delta.content.map(part => (typeof part?.text === 'string' ? part.text : '')).join('');
+  }
+  return '';
+}
+
+function extractOpenAiSyncText(data) {
+  const content = data?.choices?.[0]?.message?.content;
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content.map(part => (typeof part?.text === 'string' ? part.text : '')).join('');
+  }
+  if (typeof data?.output_text === 'string') return data.output_text;
+  if (typeof data?.message?.content === 'string') return data.message.content;
+  if (typeof data?.response === 'string') return data.response;
+  return '';
+}
+
+async function readSseLines(res, signal, stallMs, onDataPayload) {
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+
+  const handleLine = (line) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) return;
+    const payload = trimmed.slice(5).trim();
+    if (!payload || payload === '[DONE]') return;
+    onDataPayload(payload);
+  };
+
+  try {
+    while (true) {
+      if (signal?.aborted) {
+        await reader.cancel().catch(() => {});
+        throw new Error('Request cancelled');
+      }
+      let timer;
+      const readPromise = reader.read();
+      const timeoutPromise = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Stream stalled waiting for response')), stallMs);
+      });
+      let result;
+      try {
+        result = await Promise.race([readPromise, timeoutPromise]);
+      } finally {
+        clearTimeout(timer);
+      }
+      const { done, value } = result;
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() || '';
+      for (const line of lines) handleLine(line);
+    }
+    if (buffer.trim()) handleLine(buffer);
+  } finally {
+    try { reader.releaseLock(); } catch (e) {}
+  }
+}
+
+async function executeOpenAICompatStream(cfg, { promptText, history, imageDataUrl, onChunk, signal }) {
+  const { isOllamaNative, chatUrl } = buildOpenAiEndpoints(cfg.baseUrl);
+  if (isOllamaNative) {
+    const text = await callCustomEndpoint(chatUrl, promptText, '', signal, cfg.model, cfg.apiKey);
+    onChunk(text);
+    return true;
+  }
+
+  const messages = buildOpenAiMessages(promptText, history, imageDataUrl);
+  const body = {
+    model: cfg.model,
+    messages,
+    stream: true
+  };
+
+  const res = await fetchWithTimeout(
+    chatUrl,
+    {
+      method: 'POST',
+      headers: buildOpenAiHeaders(cfg.providerId, cfg.apiKey),
+      body: JSON.stringify(body)
+    },
+    30000,
+    signal
+  );
+
+  if (!res.ok) {
+    const errData = await res.json().catch(() => null);
+    const errMsg = errData?.error?.message || errData?.message || `HTTP ${res.status}`;
+    throw classifyProviderHttpError(cfg.label, res.status, errMsg, Boolean(imageDataUrl));
+  }
+
+  const ctype = (res.headers?.get?.('content-type') || '').toLowerCase();
+  if (!res.body || ctype.includes('application/json')) {
+    const data = await res.json();
+    const text = extractOpenAiSyncText(data);
+    if (!text) throw new Error(`Empty response from ${cfg.label} (${cfg.model}).`);
+    onChunk(text);
+    return true;
+  }
+
+  let emittedAny = false;
+  await readSseLines(res, signal, 35000, (payload) => {
+    let parsed;
+    try {
+      parsed = JSON.parse(payload);
+    } catch {
+      return;
+    }
+    if (parsed.error) {
+      throw classifyProviderHttpError(cfg.label, parsed.error.code || 400, parsed.error.message, Boolean(imageDataUrl));
+    }
+    const chunk = extractOpenAiDeltaText(parsed);
+    if (chunk) {
+      emittedAny = true;
+      onChunk(chunk);
+    }
+  });
+
+  if (emittedAny) return true;
+
+  // Fallback to non-streaming once if SSE yielded no text chunks
+  const syncText = await callOpenAICompatSync(cfg, { promptText, history, imageDataUrl, signal });
+  if (syncText) {
+    onChunk(syncText);
+    return true;
+  }
+  throw new Error(`Empty stream response from ${cfg.label} (${cfg.model}).`);
+}
+
+async function callOpenAICompatSync(cfg, { promptText, history, imageDataUrl, maxTokens = 4096, signal }) {
+  const { isOllamaNative, chatUrl } = buildOpenAiEndpoints(cfg.baseUrl);
+  if (isOllamaNative) {
+    return await callCustomEndpoint(chatUrl, promptText, '', signal, cfg.model, cfg.apiKey);
+  }
+
+  const body = {
+    model: cfg.model,
+    messages: buildOpenAiMessages(promptText, history, imageDataUrl),
+    stream: false
+  };
+  if (maxTokens) body.max_tokens = maxTokens;
+
+  const res = await fetchWithTimeout(
+    chatUrl,
+    {
+      method: 'POST',
+      headers: buildOpenAiHeaders(cfg.providerId, cfg.apiKey),
+      body: JSON.stringify(body)
+    },
+    30000,
+    signal
+  );
+
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const errMsg = data?.error?.message || data?.message || `HTTP ${res.status}`;
+    throw classifyProviderHttpError(cfg.label, res.status, errMsg, Boolean(imageDataUrl));
+  }
+
+  const text = extractOpenAiSyncText(data);
+  if (!text) throw new Error(`Empty response from ${cfg.label} (${cfg.model}).`);
+  return text;
+}
+
+function buildAnthropicHeaders(apiKey) {
+  return {
+    'Content-Type': 'application/json',
+    'x-api-key': apiKey,
+    'anthropic-version': '2023-06-01',
+    'anthropic-dangerous-direct-browser-access': 'true'
+  };
+}
+
+function buildAnthropicMessages(promptText, history = [], cleanBase64 = null, mimeType = 'image/png') {
+  const rawTurns = [];
+  if (Array.isArray(history)) {
+    for (const turn of history.slice(-8)) {
+      if (turn && turn.text && (turn.role === 'user' || turn.role === 'model')) {
+        rawTurns.push({
+          role: turn.role === 'model' ? 'assistant' : 'user',
+          text: turn.text
+        });
+      }
+    }
+  }
+
+  const messages = [];
+  for (const t of rawTurns) {
+    if (messages.length === 0 && t.role !== 'user') continue;
+    const prev = messages[messages.length - 1];
+    if (prev && prev.role === t.role) {
+      prev.content += `\n\n${t.text}`;
+    } else {
+      messages.push({ role: t.role, content: t.text });
+    }
+  }
+
+  const userContent = cleanBase64
+    ? [
+        { type: 'image', source: { type: 'base64', media_type: mimeType, data: cleanBase64 } },
+        { type: 'text', text: promptText }
+      ]
+    : promptText;
+
+  const last = messages[messages.length - 1];
+  if (last && last.role === 'user') {
+    if (typeof last.content === 'string' && typeof userContent === 'string') {
+      last.content += `\n\n${userContent}`;
+    } else {
+      const prevParts = typeof last.content === 'string' ? [{ type: 'text', text: last.content }] : last.content;
+      const curParts = typeof userContent === 'string' ? [{ type: 'text', text: userContent }] : userContent;
+      last.content = [...prevParts, ...curParts];
+    }
+  } else {
+    messages.push({ role: 'user', content: userContent });
+  }
+  return messages;
+}
+
+async function executeAnthropicStream(cfg, { promptText, history, cleanBase64, mimeType, onChunk, signal }) {
+  const url = `${normalizeBaseUrl(cfg.baseUrl, AI_PROVIDERS.anthropic.baseUrl)}/messages`;
+  const body = {
+    model: cfg.model,
+    max_tokens: 4096,
+    system: MONOCLE_SYSTEM_TEXT,
+    messages: buildAnthropicMessages(promptText, history, cleanBase64, mimeType),
+    stream: true
+  };
+
+  const res = await fetchWithTimeout(
+    url,
+    {
+      method: 'POST',
+      headers: buildAnthropicHeaders(cfg.apiKey),
+      body: JSON.stringify(body)
+    },
+    30000,
+    signal
+  );
+
+  if (!res.ok) {
+    const errData = await res.json().catch(() => null);
+    const errMsg = errData?.error?.message || `HTTP ${res.status}`;
+    throw classifyProviderHttpError(cfg.label, res.status, errMsg, Boolean(cleanBase64));
+  }
+
+  if (!res.body) {
+    const text = await callAnthropicSync(cfg, { promptText, history, cleanBase64, mimeType, signal });
+    onChunk(text);
+    return true;
+  }
+
+  let emittedAny = false;
+  await readSseLines(res, signal, 35000, (payload) => {
+    let parsed;
+    try {
+      parsed = JSON.parse(payload);
+    } catch {
+      return;
+    }
+    if (parsed.type === 'error' || parsed.error) {
+      throw classifyProviderHttpError(cfg.label, parsed.error?.status || 400, parsed.error?.message || 'Anthropic stream error', Boolean(cleanBase64));
+    }
+    if (parsed.type === 'content_block_delta' && parsed.delta?.type === 'text_delta' && typeof parsed.delta.text === 'string') {
+      emittedAny = true;
+      onChunk(parsed.delta.text);
+    }
+  });
+
+  if (emittedAny) return true;
+  const syncText = await callAnthropicSync(cfg, { promptText, history, cleanBase64, mimeType, signal });
+  if (syncText) {
+    onChunk(syncText);
+    return true;
+  }
+  throw new Error(`Empty response from ${cfg.label} (${cfg.model}).`);
+}
+
+async function callAnthropicSync(cfg, { promptText, history, cleanBase64, mimeType, maxTokens = 4096, signal }) {
+  const url = `${normalizeBaseUrl(cfg.baseUrl, AI_PROVIDERS.anthropic.baseUrl)}/messages`;
+  const res = await fetchWithTimeout(
+    url,
+    {
+      method: 'POST',
+      headers: buildAnthropicHeaders(cfg.apiKey),
+      body: JSON.stringify({
+        model: cfg.model,
+        max_tokens: maxTokens,
+        system: MONOCLE_SYSTEM_TEXT,
+        messages: buildAnthropicMessages(promptText, history, cleanBase64, mimeType)
+      })
+    },
+    30000,
+    signal
+  );
+
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const errMsg = data?.error?.message || `HTTP ${res.status}`;
+    throw classifyProviderHttpError(cfg.label, res.status, errMsg, Boolean(cleanBase64));
+  }
+
+  const text = Array.isArray(data?.content)
+    ? data.content.filter(b => b && b.type === 'text' && typeof b.text === 'string').map(b => b.text).join('')
+    : '';
+  if (!text) throw new Error(`Empty response from ${cfg.label} (${cfg.model}).`);
+  return text;
+}
+
+function isUsableOpenAiModelId(id) {
+  const l = (id || '').toLowerCase();
+  if (!l) return false;
+  return !/(whisper|tts|dall-e|embedding|moderation|babbage|davinci|realtime|audio|transcribe|sora|omni-moderation)/.test(l);
+}
+
+async function discoverOpenAICompatModels(cfg) {
+  const { isOllamaNative, modelsUrl } = buildOpenAiEndpoints(cfg.baseUrl);
+  if (isOllamaNative || !modelsUrl) return [];
+  try {
+    const res = await fetchWithTimeout(
+      modelsUrl,
+      { method: 'GET', headers: buildOpenAiHeaders(cfg.providerId, cfg.apiKey) },
+      10000
+    );
+    if (!res.ok) return [];
+    const data = await res.json().catch(() => null);
+    const list = Array.isArray(data?.data) ? data.data : (Array.isArray(data?.models) ? data.models : []);
+    const ids = list
+      .map(m => (typeof m === 'string' ? m : (m?.id || m?.name || '')))
+      .filter(Boolean);
+    const filtered = ids.filter(isUsableOpenAiModelId);
+    return [...new Set(filtered.length > 0 ? filtered : ids)].slice(0, 60);
+  } catch (e) {
+    return [];
+  }
+}
+
+async function discoverAnthropicModels(cfg) {
+  try {
+    const url = `${normalizeBaseUrl(cfg.baseUrl, AI_PROVIDERS.anthropic.baseUrl)}/models`;
+    const res = await fetchWithTimeout(url, { method: 'GET', headers: buildAnthropicHeaders(cfg.apiKey) }, 10000);
+    if (!res.ok) return [];
+    const data = await res.json().catch(() => null);
+    if (!Array.isArray(data?.data)) return [];
+    return [...new Set(data.data.map(m => m?.id).filter(Boolean))];
+  } catch (e) {
+    return [];
+  }
+}
+
+async function testProviderConnection(req) {
+  const providerId = AI_PROVIDERS[req?.provider] ? req.provider : 'gemini';
+  if (providerId === 'gemini') {
+    return await testGeminiKey(req.apiKey || req.key);
+  }
+
+  const meta = AI_PROVIDERS[providerId];
+  const cfg = {
+    providerId,
+    label: meta.label,
+    protocol: meta.protocol,
+    baseUrl: normalizeBaseUrl(req.baseUrl, meta.baseUrl),
+    apiKey: (req.apiKey || '').trim(),
+    model: (req.model || meta.defaultModel || '').trim()
+  };
+
+  assertProviderReady(cfg);
+  const t0 = Date.now();
+
+  if (cfg.protocol === 'anthropic') {
+    const models = await discoverAnthropicModels(cfg);
+    const testModel = cfg.model || models[0] || meta.defaultModel;
+    await callAnthropicSync({ ...cfg, model: testModel }, { promptText: 'Reply with OK.', history: [], maxTokens: 16 });
+    const latencyMs = Date.now() - t0;
+    const allModels = [...new Set([testModel, ...models])];
+    await chrome.storage.local.get(['providerConfigs']).then(({ providerConfigs }) => {
+      const next = { ...(providerConfigs || {}), [providerId]: { apiKey: cfg.apiKey, baseUrl: cfg.baseUrl, model: testModel } };
+      return chrome.storage.local.set({ providerConfigs: next });
+    });
+    return { provider: providerId, verifiedModel: testModel, models: allModels, latencyMs, baseUrl: cfg.baseUrl };
+  }
+
+  const models = await discoverOpenAICompatModels(cfg);
+  const testModel = cfg.model || models[0] || meta.defaultModel;
+  await callOpenAICompatSync({ ...cfg, model: testModel }, { promptText: 'Reply with OK.', history: [], maxTokens: 16 });
+  const latencyMs = Date.now() - t0;
+  const allModels = [...new Set([testModel, ...models])].filter(Boolean);
+
+  const stored = await chrome.storage.local.get(['providerConfigs']);
+  const nextConfigs = {
+    ...(stored.providerConfigs || {}),
+    [providerId]: { apiKey: cfg.apiKey, baseUrl: cfg.baseUrl, model: testModel }
+  };
+  await chrome.storage.local.set({ providerConfigs: nextConfigs });
+
+  return { provider: providerId, verifiedModel: testModel, models: allModels, latencyMs, baseUrl: cfg.baseUrl };
+}
+
 // Vision non-streaming handler (fallback when stream port unavailable)
 async function handleGeminiVision(prompt, base64Image) {
-  const { geminiApiKey, geminiModel, thinkingLevel } = await chrome.storage.local.get(['geminiApiKey', 'geminiModel', 'thinkingLevel']);
-  if (!geminiApiKey || !geminiApiKey.trim()) {
-    throw new Error('Please enter your free Google Gemini API key in ⚙️ Settings to analyze diagrams and formulas.');
-  }
-  const cleanKey = geminiApiKey.trim();
-  const cleanBase64 = base64Image.replace(/^data:image\/[a-z]+;base64,/, '');
+  const storage = await chrome.storage.local.get(['activeApiProvider', 'providerConfigs', 'geminiApiKey', 'geminiModel', 'thinkingLevel']);
+  const cleanImage = base64Image || '';
+  const imageDataUrl = cleanImage.startsWith('data:') ? cleanImage : `data:image/png;base64,${cleanImage}`;
+  const mimeMatch = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,/);
+  const mimeType = mimeMatch ? mimeMatch[1] : 'image/png';
+  const cleanBase64 = imageDataUrl.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
   const visionPrompt =
     prompt ||
     'Analyze this technical diagram, chart, or mathematical formula. Break down its components, flow, meaning, and key concepts in clear, structured markdown:';
+
+  const providerCfg = getActiveProviderConfig(storage);
+  if (providerCfg.providerId !== 'gemini') {
+    assertProviderReady(providerCfg);
+    if (providerCfg.protocol === 'anthropic') {
+      return await callAnthropicSync(providerCfg, { promptText: visionPrompt, history: [], cleanBase64, mimeType });
+    }
+    return await callOpenAICompatSync(providerCfg, { promptText: visionPrompt, history: [], imageDataUrl });
+  }
+
+  const { geminiApiKey, geminiModel, thinkingLevel } = storage;
+  if (!geminiApiKey || !geminiApiKey.trim()) {
+    throw new Error('Please enter an API key (Google Gemini, OpenAI, Claude, or Custom API) in ⚙️ Settings to analyze diagrams and formulas.');
+  }
+  const cleanKey = geminiApiKey.trim();
 
   const contents = [
     {
       role: 'user',
       parts: [
-        { inlineData: { mimeType: 'image/png', data: cleanBase64 } },
+        { inlineData: { mimeType, data: cleanBase64 } },
         { text: visionPrompt }
       ]
     }
@@ -1410,7 +2036,9 @@ async function handleGeminiVision(prompt, base64Image) {
 
 // Text non-streaming handler (fallback when stream port disconnects before chunks)
 async function handleGeminiExplanation(userPrompt, selectedText, history = []) {
-  const { geminiApiKey, geminiModel, thinkingLevel, customEndpoint, lastEngine, defaultEngine, selectedEngine } = await chrome.storage.local.get([
+  const storage = await chrome.storage.local.get([
+    'activeApiProvider',
+    'providerConfigs',
     'geminiApiKey',
     'geminiModel',
     'thinkingLevel',
@@ -1419,6 +2047,7 @@ async function handleGeminiExplanation(userPrompt, selectedText, history = []) {
     'defaultEngine',
     'selectedEngine'
   ]);
+  const { geminiApiKey, geminiModel, thinkingLevel, customEndpoint, lastEngine, defaultEngine, selectedEngine } = storage;
 
   let fullPrompt = '';
   if (userPrompt && selectedText && userPrompt.includes(selectedText)) {
@@ -1427,6 +2056,15 @@ async function handleGeminiExplanation(userPrompt, selectedText, history = []) {
     fullPrompt = `${userPrompt}\n\nSelected text:\n"""\n${selectedText}\n"""`;
   } else {
     fullPrompt = userPrompt || selectedText || 'Explain this clearly:';
+  }
+
+  const providerCfg = getActiveProviderConfig(storage);
+  if (providerCfg.providerId !== 'gemini') {
+    assertProviderReady(providerCfg);
+    if (providerCfg.protocol === 'anthropic') {
+      return await callAnthropicSync(providerCfg, { promptText: fullPrompt, history });
+    }
+    return await callOpenAICompatSync(providerCfg, { promptText: fullPrompt, history });
   }
 
   if (geminiApiKey && geminiApiKey.trim()) {
@@ -1455,11 +2093,11 @@ async function handleGeminiExplanation(userPrompt, selectedText, history = []) {
 }
 
 // Supports Ollama (/api/generate, /api/chat), OpenAI-compatible (/v1/chat/completions), and generic JSON endpoints
-async function callCustomEndpoint(endpointUrl, fullPrompt, rawText, signal) {
+async function callCustomEndpoint(endpointUrl, fullPrompt, rawText, signal, modelOverride = '', apiKeyOverride = '') {
   let bodyPayload;
   if (endpointUrl.includes('/v1/chat/completions')) {
     bodyPayload = {
-      model: 'local-model',
+      model: modelOverride || 'local-model',
       messages: [
         { role: 'system', content: MONOCLE_SYSTEM_TEXT },
         { role: 'user', content: fullPrompt }
@@ -1468,13 +2106,13 @@ async function callCustomEndpoint(endpointUrl, fullPrompt, rawText, signal) {
     };
   } else if (endpointUrl.includes('/api/chat')) {
     bodyPayload = {
-      model: 'llama3.2',
+      model: modelOverride || 'llama3.2',
       messages: [{ role: 'user', content: fullPrompt }],
       stream: false
     };
   } else if (endpointUrl.includes('/api/generate')) {
     bodyPayload = {
-      model: 'llama3.2',
+      model: modelOverride || 'llama3.2',
       prompt: fullPrompt,
       stream: false
     };
@@ -1482,11 +2120,14 @@ async function callCustomEndpoint(endpointUrl, fullPrompt, rawText, signal) {
     bodyPayload = { prompt: fullPrompt, text: rawText };
   }
 
+  const headers = { 'Content-Type': 'application/json' };
+  if (apiKeyOverride) headers.Authorization = `Bearer ${apiKeyOverride}`;
+
   const res = await fetchWithTimeout(
     endpointUrl,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(bodyPayload)
     },
     25000,
@@ -1569,10 +2210,9 @@ function generateQuickSmartAnalysis(text, prompt) {
 
   if (isCodeRequest) {
     return (
-      `### 💻 Free Gemini API Key Required\n\n` +
+      `### 💻 AI API Key Required\n\n` +
       `You asked for code: **"${prompt}"**.\n\n` +
-      `• Monocle generates complete working code via Google Gemini. Add your **100% Free Gemini API key** in **⚙️ Settings** to enable Fast AI.\n` +
-      `• Get a free key in 10 seconds at [Google AI Studio](https://aistudio.google.com/apikey).\n` +
+      `• Monocle generates complete working code via **Google Gemini**, **OpenAI**, **Claude**, **Groq**, **OpenRouter**, **DeepSeek**, or a **Custom API/Ollama** source in **⚙️ Settings**.\n` +
       `• Or switch to **ChatGPT / Claude / Gemini Web** in the Side Panel tabs.`
     );
   }
@@ -1585,7 +2225,7 @@ function generateQuickSmartAnalysis(text, prompt) {
     return (
       `### 🌐 API Key Needed for Live Translation\n\n` +
       `• **Selected Excerpt:** "${keyIdea}" (${wordCount} words)\n` +
-      `• **Next Step:** Open **⚙️ Settings** and paste your **100% Free Google Gemini API key** (or use **ChatGPT / Claude** in the Side Panel).`
+      `• **Next Step:** Open **⚙️ Settings** and pick **Google Gemini**, **OpenAI**, **Claude**, **Groq**, **OpenRouter**, **DeepSeek**, or your **Custom API** key.`
     );
   }
 
@@ -1593,6 +2233,6 @@ function generateQuickSmartAnalysis(text, prompt) {
     `### 💡 Preview (No API Key Configured Yet)\n\n` +
     `• **Excerpt:** ${keyIdea || 'Ready to analyze selected text.'}\n` +
     `• **Length:** ~${wordCount} words\n` +
-    `• **Enable Live AI:** Click **⚙️ Settings** in the Side Panel and add your **100% Free Google Gemini API key**, then click **🔍 Test**!`
+    `• **Enable Live AI:** Click **⚙️ Settings** in the Side Panel, choose your AI source (**Google Gemini** free or **OpenAI / Claude / Groq / OpenRouter / DeepSeek / Custom API**), paste your key, and click **🔍 Test**!`
   );
 }

@@ -357,37 +357,80 @@
         </div>
         <div class="modal-body">
           <div class="setting-group">
-            <label class="setting-title">Google Gemini Free API Key</label>
-            <p class="setting-desc">Enables instant live streaming answers and vision analysis. <strong>100% free via Google AI Studio.</strong></p>
-            <div class="input-with-button">
-              <input type="password" id="input-gemini-key" placeholder="AIzaSy..." />
-              <button class="btn-secondary" id="btn-toggle-key-visibility" title="Show/Hide Key">👁️</button>
-              <button class="btn-secondary btn-test-accent" id="btn-test-key" title="Test Key & Verify Model">🔍 Test</button>
-            </div>
-            <div id="gemini-key-status" class="key-status-box" style="display: none;"></div>
-            <a href="https://aistudio.google.com/apikey" target="_blank" class="link-btn">
-              🔑 Get your Free Key on Google AI Studio ↗
-            </a>
+            <label class="setting-title">Fast AI API Source</label>
+            <p class="setting-desc">Pick any AI provider for Fast AI chat, in-page explanations, translations &amp; vision.</p>
+            <select id="select-api-provider" class="custom-select">
+              <option value="gemini" selected>✨ Google Gemini (Free AI Studio)</option>
+              <option value="openai">⚡ OpenAI (ChatGPT API)</option>
+              <option value="anthropic">🧠 Anthropic (Claude API)</option>
+              <option value="groq">🚀 Groq (Ultra-Fast / Free Tier)</option>
+              <option value="openrouter">🌐 OpenRouter (200+ Models)</option>
+              <option value="deepseek">🔥 DeepSeek API</option>
+              <option value="custom-api">🔧 Custom OpenAI-Compatible / Ollama</option>
+            </select>
           </div>
 
-          <div class="setting-row-2col">
+          <div id="gemini-settings-section" class="provider-config-card">
             <div class="setting-group">
-              <label class="setting-title">Gemini Model</label>
-              <select id="select-gemini-model" class="custom-select">
-                <option value="auto" selected>✨ Auto-detect (Recommended)</option>
-                <option value="gemini-3.8-flash">⚡ Gemini 3.8 Flash</option>
-                <option value="gemini-4-hydrogen">🧪 Gemini 4 Hydrogen</option>
-                <option value="gemini-3.5-flash-lite">🚀 Gemini 3.5 Flash-Lite</option>
-              </select>
+              <label class="setting-title">Google Gemini Free API Key</label>
+              <p class="setting-desc">Enables instant live streaming answers and vision analysis. <strong>100% free via Google AI Studio.</strong></p>
+              <div class="input-with-button">
+                <input type="password" id="input-gemini-key" placeholder="AIzaSy..." />
+                <button class="btn-secondary" id="btn-toggle-key-visibility" title="Show/Hide Key">👁️</button>
+                <button class="btn-secondary btn-test-accent" id="btn-test-key" title="Test Key & Verify Model">🔍 Test</button>
+              </div>
+              <div id="gemini-key-status" class="key-status-box" style="display: none;"></div>
+              <a href="https://aistudio.google.com/apikey" target="_blank" class="link-btn">
+                🔑 Get your Free Key on Google AI Studio ↗
+              </a>
+            </div>
+
+            <div class="setting-row-2col">
+              <div class="setting-group">
+                <label class="setting-title">Gemini Model</label>
+                <select id="select-gemini-model" class="custom-select">
+                  <option value="auto" selected>✨ Auto-detect (Recommended)</option>
+                  <option value="gemini-3.8-flash">⚡ Gemini 3.8 Flash</option>
+                  <option value="gemini-4-hydrogen">🧪 Gemini 4 Hydrogen</option>
+                  <option value="gemini-3.5-flash-lite">🚀 Gemini 3.5 Flash-Lite</option>
+                </select>
+              </div>
+
+              <div class="setting-group">
+                <label class="setting-title">Speed vs Reasoning</label>
+                <select id="select-thinking-level" class="custom-select">
+                  <option value="LOW" selected>⚡ Fast (~1s)</option>
+                  <option value="MEDIUM">⚖️ Balanced</option>
+                  <option value="HIGH">🧠 Deep Reasoning</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div id="custom-provider-section" class="provider-config-card" style="display: none;">
+            <div class="setting-group">
+              <label class="setting-title" id="provider-key-title">API Key</label>
+              <p class="setting-desc" id="provider-help-desc">Paste your API key for the selected source. Keys stay local on your device.</p>
+              <div class="input-with-button">
+                <input type="password" id="input-provider-api-key" placeholder="sk-..." />
+                <button class="btn-secondary" id="btn-toggle-provider-key" title="Show/Hide Key">👁️</button>
+                <button class="btn-secondary btn-test-accent" id="btn-test-provider-key" title="Test Connection & Load Models">🔍 Test</button>
+              </div>
+              <div id="provider-key-status" class="key-status-box" style="display: none;"></div>
+              <a id="provider-key-link" href="https://platform.openai.com/api-keys" target="_blank" class="link-btn">
+                🔑 Manage API Key ↗
+              </a>
             </div>
 
             <div class="setting-group">
-              <label class="setting-title">Speed vs Reasoning</label>
-              <select id="select-thinking-level" class="custom-select">
-                <option value="LOW" selected>⚡ Fast (~1s)</option>
-                <option value="MEDIUM">⚖️ Balanced</option>
-                <option value="HIGH">🧠 Deep Reasoning</option>
-              </select>
+              <label class="setting-title">API Base URL</label>
+              <input type="text" id="input-provider-base-url" placeholder="https://api.openai.com/v1" />
+            </div>
+
+            <div class="setting-group">
+              <label class="setting-title">Model</label>
+              <select id="select-provider-model" class="custom-select"></select>
+              <input type="text" id="input-provider-custom-model" placeholder="Enter exact model ID (e.g. gpt-4o-mini, llama-3.3-70b-versatile)" style="display: none;" />
             </div>
           </div>
 
@@ -431,7 +474,7 @@
             <div class="setting-group">
               <label class="setting-title">Default Tab</label>
               <select id="select-default-engine" class="custom-select">
-                <option value="fast-ai">Fast Free AI</option>
+                <option value="fast-ai">Fast AI</option>
                 <option value="chatgpt">ChatGPT (Web)</option>
                 <option value="claude">Claude (Web)</option>
                 <option value="gemini">Gemini (Web)</option>
@@ -441,7 +484,7 @@
             </div>
 
             <div class="setting-group">
-              <label class="setting-title">Custom AI URL</label>
+              <label class="setting-title">Custom Web Tab URL</label>
               <input type="text" id="input-custom-url" placeholder="http://localhost:3000" />
             </div>
           </div>

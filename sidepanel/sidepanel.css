@@ -1808,6 +1808,16 @@ iframe { width: 100%; height: 100%; border: none; }
 .modal-title-group { display: flex; align-items: center; gap: 8px; }
 .modal-header h3 { font-size: 13.5px; font-weight: 700; color: var(--text-primary); }
 .modal-body { padding: 14px 16px; display: flex; flex-direction: column; gap: 13px; max-height: 74vh; overflow-y: auto; }
+.provider-config-card {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 11px 12px;
+  border-radius: 11px;
+  background: var(--accent-soft);
+  border: 1px solid var(--border-accent);
+  box-shadow: var(--specular-top);
+}
 .setting-row-2col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .setting-group { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .setting-title { font-size: 11.5px; font-weight: 700; color: var(--text-primary); }
