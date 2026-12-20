@@ -41,10 +41,11 @@
         <div class="brand-info">
           <div class="brand-title-row">
             <span class="brand-title">Monocle</span>
-            <span class="model-status-pill" id="model-status-pill" title="Active AI Model Status">
+            <button type="button" class="model-status-pill model-status-btn" id="model-status-pill" title="Click to switch saved API keys & models">
               <span class="status-dot"></span>
-              <span id="current-engine-badge">Fast Free AI</span>
-            </span>
+              <span id="current-engine-badge">Fast AI</span>
+              <span class="pill-caret">▾</span>
+            </button>
           </div>
           <span class="brand-subtitle" id="active-model-label">✨ Auto-Discovery Ready</span>
         </div>
@@ -98,6 +99,16 @@
           <span class="swatch-name">Opal Daylight</span>
         </button>
       </div>
+    </div>
+
+    <!-- Quick Saved API Key Switcher Popover -->
+    <div class="profile-switcher-popover" id="profile-switcher-popover" aria-label="Switch Active API Key">
+      <div class="theme-gallery-header">
+        <span>🔑 Switch Active API Key &amp; Source</span>
+        <button type="button" class="theme-gallery-close" id="btn-close-profile-switcher" title="Close Key Switcher">✕</button>
+      </div>
+      <div class="profile-switcher-list" id="profile-switcher-list"></div>
+      <button type="button" class="profile-manage-btn" id="btn-open-manage-keys">+ Add / Manage API Keys ⚙️</button>
     </div>
 
     <!-- Branded Multi-Model Tab Switcher -->
@@ -356,18 +367,36 @@
           <button class="icon-btn" id="btn-close-settings">✕</button>
         </div>
         <div class="modal-body">
-          <div class="setting-group">
-            <label class="setting-title">Fast AI API Source</label>
-            <p class="setting-desc">Pick any AI provider for Fast AI chat, in-page explanations, translations &amp; vision.</p>
-            <select id="select-api-provider" class="custom-select">
-              <option value="gemini" selected>✨ Google Gemini (Free AI Studio)</option>
-              <option value="openai">⚡ OpenAI (ChatGPT API)</option>
-              <option value="anthropic">🧠 Anthropic (Claude API)</option>
-              <option value="groq">🚀 Groq (Ultra-Fast / Free Tier)</option>
-              <option value="openrouter">🌐 OpenRouter (200+ Models)</option>
-              <option value="deepseek">🔥 DeepSeek API</option>
-              <option value="custom-api">🔧 Custom OpenAI-Compatible / Ollama</option>
-            </select>
+          <div class="key-vault-section">
+            <div class="key-vault-header">
+              <div>
+                <div class="setting-title">Saved API Keys (Quick-Switch Vault)</div>
+                <div class="setting-desc">Save multiple keys (NVIDIA, Gemini, Groq, OpenAI, Claude...) &amp; switch cleanly according to quota or task.</div>
+              </div>
+              <button type="button" class="btn-secondary btn-add-key" id="btn-new-api-profile">+ New Key</button>
+            </div>
+            <div class="key-vault-list" id="key-vault-list"></div>
+          </div>
+
+          <div class="setting-row-2col">
+            <div class="setting-group">
+              <label class="setting-title">Key Label / Name</label>
+              <input type="text" id="input-profile-name" placeholder="e.g. NVIDIA Build, Gemini 2..." />
+            </div>
+
+            <div class="setting-group">
+              <label class="setting-title">Fast AI API Source</label>
+              <select id="select-api-provider" class="custom-select">
+                <option value="gemini" selected>✨ Google Gemini (Free)</option>
+                <option value="nvidia">🟢 NVIDIA NIM (Build API)</option>
+                <option value="openai">⚡ OpenAI (ChatGPT API)</option>
+                <option value="anthropic">🧠 Anthropic (Claude API)</option>
+                <option value="groq">🚀 Groq (Ultra-Fast / Free)</option>
+                <option value="openrouter">🌐 OpenRouter (200+ Models)</option>
+                <option value="deepseek">🔥 DeepSeek API</option>
+                <option value="custom-api">🔧 Custom OpenAI-Compat / Ollama</option>
+              </select>
+            </div>
           </div>
 
           <div id="gemini-settings-section" class="provider-config-card">
@@ -489,8 +518,9 @@
             </div>
           </div>
         </div>
-        <div class="modal-footer">
-          <button class="btn-primary" id="btn-save-settings">Save Preferences</button>
+        <div class="modal-footer modal-footer-between">
+          <button type="button" class="btn-secondary btn-vault-save" id="btn-save-profile-vault" title="Save this key profile without closing Settings">💾 Save Key Profile</button>
+          <button class="btn-primary" id="btn-save-settings">Save &amp; Activate</button>
         </div>
       </div>
     </div>

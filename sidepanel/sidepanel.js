@@ -73,6 +73,15 @@ document.addEventListener('DOMContentLoaded', async () => {
   const themeSwatchCards = document.querySelectorAll('.theme-swatch-card');
   const selectUiTheme = document.getElementById('select-ui-theme');
   const activeModelLabel = document.getElementById('active-model-label');
+  const modelStatusPill = document.getElementById('model-status-pill');
+  const profileSwitcherPopover = document.getElementById('profile-switcher-popover');
+  const btnCloseProfileSwitcher = document.getElementById('btn-close-profile-switcher');
+  const profileSwitcherList = document.getElementById('profile-switcher-list');
+  const btnOpenManageKeys = document.getElementById('btn-open-manage-keys');
+  const btnNewApiProfile = document.getElementById('btn-new-api-profile');
+  const keyVaultList = document.getElementById('key-vault-list');
+  const inputProfileName = document.getElementById('input-profile-name');
+  const btnSaveProfileVault = document.getElementById('btn-save-profile-vault');
   const contextSizePill = document.getElementById('context-size-pill');
   const composerContextChip = document.getElementById('composer-context-chip');
   const btnPopout = document.getElementById('btn-popout');
@@ -102,14 +111,37 @@ document.addEventListener('DOMContentLoaded', async () => {
   let currentApiProvider = 'gemini';
   let currentHasApiKey = false;
   let currentActiveModelName = 'auto';
+  let currentActiveProfileName = '';
+  let savedApiProfiles = [];
+  let activeProfileId = '';
+  let editingProfileId = null;
   let savedProviderConfigs = {};
   let draftProviderConfigs = {};
   let editingProviderId = 'gemini';
 
   const PROVIDER_META = {
-    gemini: { label: 'Gemini' },
+    gemini: { label: 'Gemini', icon: '✨' },
+    nvidia: {
+      label: 'NVIDIA NIM',
+      icon: '🟢',
+      keyTitle: 'NVIDIA NIM API Key',
+      helpDesc: 'Run Llama 3.3, Nemotron Ultra, DeepSeek R1, Qwen Coder & Llama Vision via build.nvidia.com.',
+      keyPlaceholder: 'nvapi-...',
+      baseUrl: 'https://integrate.api.nvidia.com/v1',
+      defaultModel: 'meta/llama-3.3-70b-instruct',
+      presets: [
+        'meta/llama-3.3-70b-instruct',
+        'nvidia/llama-3.1-nemotron-ultra-253b-v1',
+        'qwen/qwen2.5-coder-32b-instruct',
+        'deepseek-ai/deepseek-r1',
+        'meta/llama-3.2-90b-vision-instruct'
+      ],
+      keyLinkUrl: 'https://build.nvidia.com/settings/api-keys',
+      keyLinkText: '🔑 Get Free NVIDIA NIM Key (nvapi-...) ↗'
+    },
     openai: {
       label: 'OpenAI',
+      icon: '⚡',
       keyTitle: 'OpenAI API Key',
       helpDesc: 'Use GPT-4o mini, GPT-4o, GPT-4.1, or o4-mini with live streaming & vision.',
       keyPlaceholder: 'sk-...',
@@ -121,6 +153,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     },
     anthropic: {
       label: 'Claude',
+      icon: '🧠',
       keyTitle: 'Anthropic Claude API Key',
       helpDesc: 'Use Claude Sonnet 4 / 3.7 / Haiku with streaming & vision support.',
       keyPlaceholder: 'sk-ant-...',
@@ -132,6 +165,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     },
     groq: {
       label: 'Groq',
+      icon: '🚀',
       keyTitle: 'Groq API Key',
       helpDesc: 'Ultra-fast inference with generous free tier (Llama 3.3, Llama 4 Scout).',
       keyPlaceholder: 'gsk_...',
@@ -143,6 +177,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     },
     openrouter: {
       label: 'OpenRouter',
+      icon: '🌐',
       keyTitle: 'OpenRouter API Key',
       helpDesc: 'Single key unlocks 200+ free & frontier models (DeepSeek, Claude, Llama, GPT).',
       keyPlaceholder: 'sk-or-v1-...',
@@ -154,6 +189,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     },
     deepseek: {
       label: 'DeepSeek',
+      icon: '🔥',
       keyTitle: 'DeepSeek API Key',
       helpDesc: 'Fast reasoning & coding via DeepSeek Chat / Reasoner.',
       keyPlaceholder: 'sk-...',
@@ -165,6 +201,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     },
     'custom-api': {
       label: 'Custom API',
+      icon: '🔧',
       keyTitle: 'Custom OpenAI-Compatible API Key',
       helpDesc: 'Connect Together, Mistral, xAI Grok, Perplexity API, vLLM, LM Studio, or Ollama.',
       keyPlaceholder: 'API key (optional for local Ollama)',
@@ -197,7 +234,94 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
+  function maskApiKeyShort(key) {
+    const k = (key || '').trim();
+    if (!k) return 'Local / No key';
+    if (k.length <= 8) return '••••';
+    return `${k.slice(0, 4)}…${k.slice(-4)}`;
+  }
+
+  function isLocalUrlString(url) {
+    return /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::|\/|$)/i.test(url || '');
+  }
+
+  function bootstrapLegacyProfilesIfNeeded(stateObj) {
+    const existing = Array.isArray(stateObj?.apiProfiles) ? stateObj.apiProfiles : [];
+    if (existing.length > 0) {
+      savedApiProfiles = existing.map(p => ({ ...p }));
+      activeProfileId = savedApiProfiles.some(p => p.id === stateObj.activeProfileId)
+        ? stateObj.activeProfileId
+        : savedApiProfiles[0].id;
+      return false;
+    }
+
+    const bootstrapped = [];
+    if (stateObj?.geminiApiKey && stateObj.geminiApiKey.trim()) {
+      bootstrapped.push({
+        id: 'prof_gemini_1',
+        name: 'Gemini Primary',
+        provider: 'gemini',
+        apiKey: stateObj.geminiApiKey.trim(),
+        baseUrl: '',
+        model: stateObj.geminiModel || 'auto',
+        thinkingLevel: stateObj.thinkingLevel || 'LOW',
+        usageCount: 0,
+        lastError: ''
+      });
+    }
+    if (stateObj?.providerConfigs && typeof stateObj.providerConfigs === 'object') {
+      for (const [provId, cfg] of Object.entries(stateObj.providerConfigs)) {
+        if (!PROVIDER_META[provId] || provId === 'gemini' || !cfg) continue;
+        const base = (cfg.baseUrl || PROVIDER_META[provId].baseUrl || '').trim();
+        const key = (cfg.apiKey || '').trim();
+        if (!key && !(provId === 'custom-api' && isLocalUrlString(base))) continue;
+        bootstrapped.push({
+          id: `prof_${provId}_1`,
+          name: PROVIDER_META[provId].label,
+          provider: provId,
+          apiKey: key,
+          baseUrl: base,
+          model: (cfg.model || PROVIDER_META[provId].defaultModel || '').trim(),
+          thinkingLevel: 'LOW',
+          usageCount: 0,
+          lastError: ''
+        });
+      }
+    }
+
+    savedApiProfiles = bootstrapped;
+    if (bootstrapped.length > 0) {
+      const prefProv = stateObj?.activeApiProvider || 'gemini';
+      const matching = bootstrapped.find(p => p.provider === prefProv) || bootstrapped[0];
+      activeProfileId = matching.id;
+      return true;
+    }
+    activeProfileId = '';
+    return false;
+  }
+
   function syncActiveProviderTelemetry(stateObj) {
+    const profiles = Array.isArray(stateObj?.apiProfiles) ? stateObj.apiProfiles : savedApiProfiles;
+    const targetProfId = stateObj?.activeProfileId !== undefined ? stateObj.activeProfileId : activeProfileId;
+    const activeProf = (profiles || []).find(p => p && p.id === targetProfId);
+
+    if (activeProf) {
+      const provId = PROVIDER_META[activeProf.provider] ? activeProf.provider : 'gemini';
+      const meta = PROVIDER_META[provId];
+      currentApiProvider = provId;
+      currentActiveProfileName = activeProf.name || meta.label;
+      if (provId === 'gemini') {
+        currentHasApiKey = Boolean(activeProf.apiKey && activeProf.apiKey.trim());
+        currentActiveModelName = activeProf.model || stateObj?.workingGeminiModel || stateObj?.geminiModel || 'auto';
+      } else {
+        const baseUrl = (activeProf.baseUrl || meta.baseUrl || '').trim();
+        currentHasApiKey = Boolean((activeProf.apiKey && activeProf.apiKey.trim()) || isLocalUrlString(baseUrl));
+        currentActiveModelName = (activeProf.model || meta.defaultModel || '').trim();
+      }
+      return;
+    }
+
+    currentActiveProfileName = '';
     const rawProv = stateObj?.activeApiProvider || 'gemini';
     currentApiProvider = PROVIDER_META[rawProv] ? rawProv : 'gemini';
     if (currentApiProvider === 'gemini') {
@@ -207,8 +331,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const cfg = (stateObj?.providerConfigs && stateObj.providerConfigs[currentApiProvider]) || {};
       const meta = PROVIDER_META[currentApiProvider];
       const baseUrl = (cfg.baseUrl || meta.baseUrl || '').trim();
-      const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)/i.test(baseUrl);
-      currentHasApiKey = Boolean((cfg.apiKey && cfg.apiKey.trim()) || isLocal);
+      currentHasApiKey = Boolean((cfg.apiKey && cfg.apiKey.trim()) || isLocalUrlString(baseUrl));
       currentActiveModelName = (cfg.model || meta.defaultModel || '').trim();
     }
   }
@@ -223,17 +346,283 @@ document.addEventListener('DOMContentLoaded', async () => {
         ? `⚡ ${displayModel} • ${meta.label}`
         : `🔑 Add ${meta.label} Key`;
     }
+    if (currentEngineBadge && typeof activeEngine !== 'undefined' && activeEngine === 'fast-ai') {
+      currentEngineBadge.textContent = currentActiveProfileName || (currentHasApiKey ? `${meta.label}` : 'Fast Free AI');
+    }
     const keyLabelEl = document.getElementById('welcome-key-label');
     if (keyLabelEl) {
+      const labelTag = currentActiveProfileName ? `${currentActiveProfileName}` : `${meta.label} API`;
       keyLabelEl.textContent = currentHasApiKey
-        ? `${meta.label} API Connected • ${displayModel}`
-        : 'Add AI API Key (Gemini Free, OpenAI, Claude, Custom)';
+        ? `${labelTag} Connected • ${displayModel}`
+        : 'Add AI Keys (Gemini, NVIDIA, OpenAI, Claude, Groq...)';
     }
+  }
+
+  async function activateApiProfile(profileId) {
+    const target = savedApiProfiles.find(p => p && p.id === profileId);
+    if (!target) return;
+    activeProfileId = target.id;
+    const provId = PROVIDER_META[target.provider] ? target.provider : 'gemini';
+    const meta = PROVIDER_META[provId];
+    const updates = {
+      activeProfileId: target.id,
+      activeApiProvider: provId
+    };
+    if (provId === 'gemini') {
+      updates.geminiApiKey = target.apiKey || '';
+      updates.geminiModel = target.model || 'auto';
+      updates.thinkingLevel = target.thinkingLevel || 'LOW';
+      updates.workingGeminiModel = '';
+      if (inputGeminiKey) inputGeminiKey.value = target.apiKey || '';
+      populateModelOptions(null, target.model || 'auto');
+      if (selectThinkingLevel) selectThinkingLevel.value = target.thinkingLevel || 'LOW';
+    } else {
+      const nextConfigs = {
+        ...(savedProviderConfigs || {}),
+        [provId]: {
+          apiKey: target.apiKey || '',
+          baseUrl: target.baseUrl || meta.baseUrl || '',
+          model: target.model || meta.defaultModel || ''
+        }
+      };
+      savedProviderConfigs = nextConfigs;
+      updates.providerConfigs = nextConfigs;
+    }
+
+    await chrome.storage.local.set(updates);
+    syncActiveProviderTelemetry({
+      ...updates,
+      apiProfiles: savedApiProfiles
+    });
+    updateStatusIndicators();
+    renderProfileQuickSwitcher();
+    renderKeyVaultList();
+  }
+
+  function renderProfileQuickSwitcher() {
+    if (!profileSwitcherList) return;
+    profileSwitcherList.innerHTML = '';
+    if (!savedApiProfiles || savedApiProfiles.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'setting-desc';
+      empty.style.padding = '8px 4px';
+      empty.textContent = 'No saved API keys yet. Add Gemini, NVIDIA NIM, Groq, OpenAI, or Claude keys in Settings.';
+      profileSwitcherList.appendChild(empty);
+      return;
+    }
+
+    for (const prof of savedApiProfiles) {
+      const meta = PROVIDER_META[prof.provider] || PROVIDER_META.gemini;
+      const isActive = prof.id === activeProfileId;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `profile-quick-item${isActive ? ' active' : ''}`;
+
+      const left = document.createElement('div');
+      left.className = 'profile-quick-left';
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'profile-quick-name';
+      nameEl.textContent = `${meta.icon || '🔑'} ${prof.name || meta.label}`;
+
+      const metaEl = document.createElement('span');
+      metaEl.className = 'profile-quick-meta';
+      const modText = (!prof.model || prof.model === 'auto') ? 'Auto-detect' : prof.model;
+      metaEl.textContent = `${meta.label} • ${modText} • ${maskApiKeyShort(prof.apiKey)}`;
+
+      left.appendChild(nameEl);
+      left.appendChild(metaEl);
+
+      const badges = document.createElement('div');
+      badges.className = 'profile-quick-badges';
+
+      if (prof.lastError) {
+        const errB = document.createElement('span');
+        errB.className = 'profile-badge-mini profile-badge-limit';
+        errB.textContent = `⚠️ ${prof.lastError}`;
+        badges.appendChild(errB);
+      } else if (prof.usageCount > 0) {
+        const useB = document.createElement('span');
+        useB.className = 'profile-badge-mini';
+        useB.textContent = `${prof.usageCount} reqs`;
+        badges.appendChild(useB);
+      }
+
+      if (isActive) {
+        const actB = document.createElement('span');
+        actB.className = 'profile-badge-mini profile-badge-active';
+        actB.textContent = '✓ Active';
+        badges.appendChild(actB);
+      }
+
+      btn.appendChild(left);
+      btn.appendChild(badges);
+
+      btn.addEventListener('click', async () => {
+        await activateApiProfile(prof.id);
+        if (profileSwitcherPopover) profileSwitcherPopover.classList.remove('open');
+        showToast(`Switched key → ${prof.name || meta.label}`);
+      });
+
+      profileSwitcherList.appendChild(btn);
+    }
+  }
+
+  function loadProfileIntoEditor(profile) {
+    if (!profile) {
+      editingProfileId = null;
+      if (inputProfileName) inputProfileName.value = '';
+      renderProviderSettingsSection('nvidia');
+      if (inputGeminiKey) inputGeminiKey.value = '';
+      if (inputProviderApiKey) inputProviderApiKey.value = '';
+      if (geminiKeyStatus) geminiKeyStatus.style.display = 'none';
+      if (providerKeyStatus) providerKeyStatus.style.display = 'none';
+      renderKeyVaultList();
+      return;
+    }
+
+    editingProfileId = profile.id;
+    const provId = PROVIDER_META[profile.provider] ? profile.provider : 'gemini';
+    if (inputProfileName) inputProfileName.value = profile.name || '';
+    if (provId === 'gemini') {
+      if (inputGeminiKey) inputGeminiKey.value = profile.apiKey || '';
+      populateModelOptions(null, profile.model || 'auto');
+      if (selectThinkingLevel) selectThinkingLevel.value = profile.thinkingLevel || 'LOW';
+      renderProviderSettingsSection('gemini');
+    } else {
+      const meta = PROVIDER_META[provId];
+      draftProviderConfigs[provId] = {
+        ...(draftProviderConfigs[provId] || {}),
+        apiKey: profile.apiKey || '',
+        baseUrl: profile.baseUrl || meta.baseUrl || '',
+        model: profile.model || meta.defaultModel || ''
+      };
+      renderProviderSettingsSection(provId);
+    }
+    renderKeyVaultList();
+  }
+
+  function renderKeyVaultList() {
+    if (!keyVaultList) return;
+    keyVaultList.innerHTML = '';
+
+    if (!savedApiProfiles || savedApiProfiles.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'setting-desc';
+      empty.style.padding = '4px';
+      empty.textContent = 'No keys saved yet. Configure a source below & click Save Key Profile or Save & Activate.';
+      keyVaultList.appendChild(empty);
+      return;
+    }
+
+    for (const prof of savedApiProfiles) {
+      const meta = PROVIDER_META[prof.provider] || PROVIDER_META.gemini;
+      const isActive = prof.id === activeProfileId;
+      const isEditing = prof.id === editingProfileId;
+
+      const row = document.createElement('div');
+      row.className = `vault-item${isActive ? ' active' : ''}${isEditing ? ' editing' : ''}`;
+
+      const info = document.createElement('div');
+      info.className = 'vault-item-info';
+
+      const title = document.createElement('span');
+      title.className = 'vault-item-title';
+      title.textContent = `${meta.icon || '🔑'} ${prof.name || meta.label}`;
+
+      const sub = document.createElement('span');
+      sub.className = 'vault-item-sub';
+      const usageTxt = prof.lastError ? ` • ⚠️ ${prof.lastError}` : (prof.usageCount > 0 ? ` • ${prof.usageCount} reqs` : '');
+      const modTxt = (!prof.model || prof.model === 'auto') ? 'Auto' : prof.model;
+      sub.textContent = `${meta.label} (${modTxt}) • ${maskApiKeyShort(prof.apiKey)}${usageTxt}`;
+
+      info.appendChild(title);
+      info.appendChild(sub);
+
+      const actions = document.createElement('div');
+      actions.className = 'vault-item-actions';
+
+      const useBtn = document.createElement('button');
+      useBtn.type = 'button';
+      useBtn.className = `vault-mini-btn use-btn${isActive ? ' active' : ''}`;
+      useBtn.textContent = isActive ? 'Active' : 'Use';
+      useBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        await activateApiProfile(prof.id);
+        loadProfileIntoEditor(prof);
+        showToast(`Using key: ${prof.name || meta.label}`);
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'vault-mini-btn del-btn';
+      delBtn.title = 'Delete saved key';
+      delBtn.textContent = '✕';
+      delBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        savedApiProfiles = savedApiProfiles.filter(p => p.id !== prof.id);
+        if (activeProfileId === prof.id) {
+          activeProfileId = savedApiProfiles[0]?.id || '';
+        }
+        if (editingProfileId === prof.id) {
+          editingProfileId = savedApiProfiles[0]?.id || null;
+        }
+        await chrome.storage.local.set({ apiProfiles: savedApiProfiles, activeProfileId });
+        if (activeProfileId) {
+          await activateApiProfile(activeProfileId);
+        } else {
+          await chrome.storage.local.set({ geminiApiKey: '', activeApiProvider: 'gemini' });
+          syncActiveProviderTelemetry({ apiProfiles: [], activeProfileId: '', activeApiProvider: 'gemini', geminiApiKey: '' });
+          updateStatusIndicators();
+        }
+        renderKeyVaultList();
+        renderProfileQuickSwitcher();
+        if (editingProfileId) {
+          const nextEdit = savedApiProfiles.find(p => p.id === editingProfileId);
+          if (nextEdit) loadProfileIntoEditor(nextEdit);
+        } else {
+          loadProfileIntoEditor(null);
+        }
+        showToast('Saved key removed.');
+      });
+
+      actions.appendChild(useBtn);
+      actions.appendChild(delBtn);
+
+      row.appendChild(info);
+      row.appendChild(actions);
+      row.addEventListener('click', () => loadProfileIntoEditor(prof));
+
+      keyVaultList.appendChild(row);
+    }
+  }
+
+  if (modelStatusPill && profileSwitcherPopover) {
+    modelStatusPill.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (themeGalleryPopover) themeGalleryPopover.classList.remove('open');
+      renderProfileQuickSwitcher();
+      profileSwitcherPopover.classList.toggle('open');
+    });
+  }
+
+  if (btnCloseProfileSwitcher && profileSwitcherPopover) {
+    btnCloseProfileSwitcher.addEventListener('click', () => {
+      profileSwitcherPopover.classList.remove('open');
+    });
+  }
+
+  if (btnOpenManageKeys) {
+    btnOpenManageKeys.addEventListener('click', () => {
+      if (profileSwitcherPopover) profileSwitcherPopover.classList.remove('open');
+      openSettingsModal();
+    });
   }
 
   if (btnThemeCycle) {
     btnThemeCycle.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (profileSwitcherPopover) profileSwitcherPopover.classList.remove('open');
       if (themeGalleryPopover) {
         themeGalleryPopover.classList.toggle('open');
       } else {
@@ -266,6 +655,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (themeGalleryPopover && themeGalleryPopover.classList.contains('open')) {
       if (!themeGalleryPopover.contains(e.target) && !btnThemeCycle?.contains(e.target)) {
         themeGalleryPopover.classList.remove('open');
+      }
+    }
+    if (profileSwitcherPopover && profileSwitcherPopover.classList.contains('open')) {
+      if (!profileSwitcherPopover.contains(e.target) && !modelStatusPill?.contains(e.target)) {
+        profileSwitcherPopover.classList.remove('open');
       }
     }
   });
@@ -428,7 +822,16 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (selectApiProvider) {
     selectApiProvider.addEventListener('change', () => {
       flushCurrentProviderDraft();
-      renderProviderSettingsSection(selectApiProvider.value);
+      const nextProv = selectApiProvider.value;
+      const editingProf = editingProfileId ? savedApiProfiles.find(p => p.id === editingProfileId) : null;
+      if (editingProf && editingProf.provider !== nextProv) {
+        if (inputProfileName && inputProfileName.value.trim() === (editingProf.name || '').trim()) {
+          inputProfileName.value = '';
+        }
+        editingProfileId = null;
+        renderKeyVaultList();
+      }
+      renderProviderSettingsSection(nextProv);
     });
   }
 
@@ -513,6 +916,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Load User Settings & Initial State
   const storage = await chrome.storage.local.get([
+    'activeProfileId',
+    'apiProfiles',
     'activeApiProvider',
     'providerConfigs',
     'geminiApiKey',
@@ -539,13 +944,25 @@ document.addEventListener('DOMContentLoaded', async () => {
     : {};
   draftProviderConfigs = JSON.parse(JSON.stringify(savedProviderConfigs));
 
+  const didMigrateProfiles = bootstrapLegacyProfilesIfNeeded(storage);
+  if (didMigrateProfiles) {
+    await chrome.storage.local.set({ apiProfiles: savedApiProfiles, activeProfileId });
+  }
+  editingProfileId = activeProfileId || savedApiProfiles[0]?.id || null;
+
   const initialTheme = normalizeUiTheme(storage.uiTheme || 'horizon');
   applyUiTheme(initialTheme);
   if (!storage.uiThemeVersion || storage.uiThemeVersion < CURRENT_THEME_VERSION) {
     chrome.storage.local.set({ uiTheme: initialTheme, uiThemeVersion: CURRENT_THEME_VERSION });
   }
-  syncActiveProviderTelemetry(storage);
-  renderProviderSettingsSection(currentApiProvider);
+  syncActiveProviderTelemetry({ ...storage, apiProfiles: savedApiProfiles, activeProfileId });
+  const initialActiveProfile = savedApiProfiles.find(p => p.id === activeProfileId);
+  if (initialActiveProfile) {
+    loadProfileIntoEditor(initialActiveProfile);
+  } else {
+    renderProviderSettingsSection(currentApiProvider);
+    renderKeyVaultList();
+  }
   updateStatusIndicators();
 
   function populateModelOptions(modelsList, selectedValue) {
@@ -691,6 +1108,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (engine === 'fast-ai') {
       viewFastAi.classList.add('active');
       viewWebApp.classList.remove('active');
+      updateStatusIndicators();
     } else {
       viewFastAi.classList.remove('active');
       viewWebApp.classList.add('active');
@@ -1886,11 +2304,128 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
-  // 6. Settings Modal
+  // 6. Settings Modal & Multi-Key Vault Controller
+  function generateProfileLabel(providerId) {
+    const base = PROVIDER_META[providerId]?.label || 'API Key';
+    const existingCount = savedApiProfiles.filter(p => p.provider === providerId).length;
+    return existingCount > 0 ? `${base} #${existingCount + 1}` : base;
+  }
+
+  function buildProfileFromEditor(requireCredentials = false) {
+    flushCurrentProviderDraft();
+    const providerId = selectApiProvider ? (PROVIDER_META[selectApiProvider.value] ? selectApiProvider.value : 'gemini') : currentApiProvider;
+    const meta = PROVIDER_META[providerId] || PROVIDER_META.gemini;
+    const rawName = (inputProfileName?.value || '').trim();
+
+    if (providerId === 'gemini') {
+      const apiKey = (inputGeminiKey?.value || '').trim();
+      const model = normalizeGeminiModelName(selectGeminiModel ? selectGeminiModel.value : 'auto');
+      const thinkingLevel = selectThinkingLevel ? selectThinkingLevel.value : 'LOW';
+      if (!apiKey) {
+        if (requireCredentials) throw new Error('Please enter a Google Gemini API key first.');
+        return null;
+      }
+      const existing = editingProfileId
+        ? savedApiProfiles.find(p => p.id === editingProfileId && p.provider === 'gemini')
+        : null;
+      return {
+        id: existing ? existing.id : `prof_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: rawName || existing?.name || generateProfileLabel('gemini'),
+        provider: 'gemini',
+        apiKey,
+        baseUrl: '',
+        model,
+        thinkingLevel,
+        usageCount: existing?.usageCount || 0,
+        lastError: ''
+      };
+    }
+
+    const apiKey = (inputProviderApiKey?.value || '').trim();
+    const baseUrl = (inputProviderBaseUrl?.value || meta.baseUrl || '').trim();
+    const model = getSelectedProviderModelValue() || meta.defaultModel || '';
+    const isLocal = isLocalUrlString(baseUrl);
+
+    if (!apiKey && !(providerId === 'custom-api' && isLocal)) {
+      if (requireCredentials) throw new Error(`Please enter a ${meta.label} API key first.`);
+      return null;
+    }
+
+    const existing = editingProfileId
+      ? savedApiProfiles.find(p => p.id === editingProfileId && p.provider === providerId)
+      : null;
+    return {
+      id: existing ? existing.id : `prof_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: rawName || existing?.name || generateProfileLabel(providerId),
+      provider: providerId,
+      apiKey,
+      baseUrl,
+      model,
+      thinkingLevel: 'LOW',
+      usageCount: existing?.usageCount || 0,
+      lastError: ''
+    };
+  }
+
+  function upsertProfileIntoList(profile) {
+    const idx = savedApiProfiles.findIndex(p => p.id === profile.id);
+    if (idx !== -1) {
+      savedApiProfiles[idx] = profile;
+    } else {
+      savedApiProfiles.push(profile);
+    }
+    editingProfileId = profile.id;
+  }
+
   function openSettingsModal() {
     draftProviderConfigs = JSON.parse(JSON.stringify(savedProviderConfigs || {}));
-    renderProviderSettingsSection(currentApiProvider);
+    const target = savedApiProfiles.find(p => p.id === activeProfileId) || savedApiProfiles[0] || null;
+    if (target) {
+      loadProfileIntoEditor(target);
+    } else {
+      editingProfileId = null;
+      if (inputProfileName) inputProfileName.value = '';
+      renderProviderSettingsSection(currentApiProvider);
+      renderKeyVaultList();
+    }
     settingsModal.classList.add('active');
+  }
+
+  if (btnNewApiProfile) {
+    btnNewApiProfile.addEventListener('click', () => {
+      editingProfileId = null;
+      draftProviderConfigs = {};
+      if (inputProfileName) inputProfileName.value = '';
+      const nextDefaultProv = selectApiProvider ? selectApiProvider.value : 'nvidia';
+      if (inputGeminiKey) inputGeminiKey.value = '';
+      renderProviderSettingsSection(nextDefaultProv);
+      renderKeyVaultList();
+      if (inputProfileName) inputProfileName.focus();
+      showToast('Enter label, choose API source, paste key, and Save!');
+    });
+  }
+
+  if (btnSaveProfileVault) {
+    btnSaveProfileVault.addEventListener('click', async () => {
+      try {
+        const profile = buildProfileFromEditor(true);
+        upsertProfileIntoList(profile);
+        if (!activeProfileId || activeProfileId === profile.id) {
+          activeProfileId = profile.id;
+        }
+        await chrome.storage.local.set({ apiProfiles: savedApiProfiles, activeProfileId });
+        if (activeProfileId === profile.id) {
+          await activateApiProfile(profile.id);
+        } else {
+          renderKeyVaultList();
+          renderProfileQuickSwitcher();
+        }
+        if (inputProfileName) inputProfileName.value = profile.name;
+        showToast(`Saved "${profile.name}" to Key Vault!`);
+      } catch (err) {
+        showToast(`⚠️ ${err.message}`);
+      }
+    });
   }
 
   btnSettings.addEventListener('click', openSettingsModal);
@@ -1942,7 +2477,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
 
       chrome.runtime.sendMessage(
-        { type: 'TEST_PROVIDER_KEY', provider: providerId, apiKey, baseUrl, model },
+        { type: 'TEST_PROVIDER_KEY', provider: providerId, apiKey, baseUrl, model, skipGlobalSave: Boolean(editingProfileId && editingProfileId !== activeProfileId) },
         (res) => {
           btnTestProviderKey.disabled = false;
           btnTestProviderKey.textContent = '🔍 Test';
@@ -2000,7 +2535,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     geminiKeyStatus.style.color = '#a5b4fc';
     geminiKeyStatus.textContent = 'Testing key & running live probe...';
 
-    chrome.runtime.sendMessage({ type: 'TEST_GEMINI_KEY', key }, (res) => {
+    chrome.runtime.sendMessage({ type: 'TEST_GEMINI_KEY', key, skipGlobalSave: Boolean(editingProfileId && editingProfileId !== activeProfileId) }, (res) => {
       btnTestKey.disabled = false;
       btnTestKey.textContent = '🔍 Test';
 
@@ -2031,11 +2566,18 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   btnSaveSettings.addEventListener('click', async () => {
-    flushCurrentProviderDraft();
-    const activeApiProvider = selectApiProvider ? (PROVIDER_META[selectApiProvider.value] ? selectApiProvider.value : 'gemini') : currentApiProvider;
-    const geminiApiKey = inputGeminiKey.value.trim();
+    const profile = buildProfileFromEditor(false);
+    let activeApiProvider = selectApiProvider ? (PROVIDER_META[selectApiProvider.value] ? selectApiProvider.value : 'gemini') : currentApiProvider;
+
+    if (profile) {
+      upsertProfileIntoList(profile);
+      activeProfileId = profile.id;
+      activeApiProvider = profile.provider;
+    }
+
+    const geminiApiKey = (profile?.provider === 'gemini' ? profile.apiKey : inputGeminiKey.value.trim());
     const rawModel = selectGeminiModel ? selectGeminiModel.value : 'auto';
-    const geminiModel = normalizeGeminiModelName(rawModel);
+    const geminiModel = normalizeGeminiModelName(profile?.provider === 'gemini' ? profile.model : rawModel);
     const thinkingLevel = selectThinkingLevel ? selectThinkingLevel.value : 'LOW';
     const targetLanguage = selectTargetLanguage ? selectTargetLanguage.value : 'English';
     const uiTheme = normalizeUiTheme(selectUiTheme ? selectUiTheme.value : currentUiTheme);
@@ -2043,6 +2585,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     const defaultEngine = selectDefaultEngine.value;
 
     savedProviderConfigs = JSON.parse(JSON.stringify(draftProviderConfigs || {}));
+    if (profile && profile.provider !== 'gemini') {
+      savedProviderConfigs[profile.provider] = {
+        ...(savedProviderConfigs[profile.provider] || {}),
+        apiKey: profile.apiKey,
+        baseUrl: profile.baseUrl,
+        model: profile.model
+      };
+    }
 
     if (customEndpoint) {
       APP_URLS.custom = customEndpoint;
@@ -2051,6 +2601,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     await chrome.storage.local.remove(['workingGeminiModel']);
 
     await chrome.storage.local.set({
+      apiProfiles: savedApiProfiles,
+      activeProfileId,
       activeApiProvider,
       providerConfigs: savedProviderConfigs,
       geminiApiKey,
@@ -2065,16 +2617,20 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     applyUiTheme(uiTheme);
     syncActiveProviderTelemetry({
+      apiProfiles: savedApiProfiles,
+      activeProfileId,
       activeApiProvider,
       providerConfigs: savedProviderConfigs,
       geminiApiKey,
       geminiModel
     });
     updateStatusIndicators();
+    renderKeyVaultList();
+    renderProfileQuickSwitcher();
 
     settingsModal.classList.remove('active');
-    const provLabel = PROVIDER_META[activeApiProvider]?.label || 'AI';
-    showToast(`Saved! Active Fast AI: ${provLabel}`);
+    const activeLabel = profile?.name || PROVIDER_META[activeApiProvider]?.label || 'AI';
+    showToast(`Active Fast AI: ${activeLabel}`);
   });
 
   // 7. Toast helper
@@ -2197,13 +2753,23 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (area === 'local' && changes.uiTheme?.newValue) {
       applyUiTheme(changes.uiTheme.newValue);
     }
-    if (area === 'local' && (changes.activeApiProvider || changes.providerConfigs || changes.workingGeminiModel || changes.geminiModel || changes.geminiApiKey)) {
+    if (area === 'local' && (changes.apiProfiles || changes.activeProfileId || changes.activeApiProvider || changes.providerConfigs || changes.workingGeminiModel || changes.geminiModel || changes.geminiApiKey)) {
+      if (Array.isArray(changes.apiProfiles?.newValue)) {
+        savedApiProfiles = changes.apiProfiles.newValue.map(p => ({ ...p }));
+      }
+      if (typeof changes.activeProfileId?.newValue === 'string') {
+        activeProfileId = changes.activeProfileId.newValue;
+      }
       if (changes.providerConfigs?.newValue && typeof changes.providerConfigs.newValue === 'object') {
         savedProviderConfigs = JSON.parse(JSON.stringify(changes.providerConfigs.newValue));
       }
-      chrome.storage.local.get(['activeApiProvider', 'providerConfigs', 'geminiApiKey', 'geminiModel', 'workingGeminiModel'], (latest) => {
+      chrome.storage.local.get(['apiProfiles', 'activeProfileId', 'activeApiProvider', 'providerConfigs', 'geminiApiKey', 'geminiModel', 'workingGeminiModel'], (latest) => {
+        if (Array.isArray(latest?.apiProfiles)) savedApiProfiles = latest.apiProfiles.map(p => ({ ...p }));
+        if (latest?.activeProfileId !== undefined) activeProfileId = latest.activeProfileId;
         syncActiveProviderTelemetry(latest);
         updateStatusIndicators();
+        if (profileSwitcherPopover?.classList.contains('open')) renderProfileQuickSwitcher();
+        if (settingsModal?.classList.contains('active')) renderKeyVaultList();
       });
     }
   });

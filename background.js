@@ -332,7 +332,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === 'TEST_GEMINI_KEY') {
-    testGeminiKey(message.key)
+    testGeminiKey(message.key, { skipGlobalSave: Boolean(message.skipGlobalSave) })
       .then((res) => sendResponse({ success: true, ...res }))
       .catch((err) => sendResponse({ success: false, error: err.message }));
     return true;
@@ -435,6 +435,8 @@ chrome.runtime.onConnect.addListener((port) => {
 // Central streaming dispatcher
 async function handleStreamingRequest(request, onChunk, signal) {
   const storage = await chrome.storage.local.get([
+    'activeProfileId',
+    'apiProfiles',
     'activeApiProvider',
     'providerConfigs',
     'geminiApiKey',
@@ -448,7 +450,6 @@ async function handleStreamingRequest(request, onChunk, signal) {
   ]);
 
   const {
-    geminiApiKey,
     geminiModel,
     thinkingLevel,
     targetLanguage,
@@ -459,8 +460,8 @@ async function handleStreamingRequest(request, onChunk, signal) {
   } = storage;
 
   const activeTargetLang = request.targetLanguage || targetLanguage || 'English';
-  const activeThinking = (thinkingLevel || 'LOW').toUpperCase();
   const providerCfg = getActiveProviderConfig(storage);
+  const activeThinking = (providerCfg.thinkingLevel || thinkingLevel || 'LOW').toUpperCase();
 
   // Build normalized prompt text for both single-turn and multi-turn providers
   let fullPrompt = '';
@@ -491,29 +492,38 @@ async function handleStreamingRequest(request, onChunk, signal) {
   // Route to third-party or custom API provider when selected
   if (providerCfg.providerId !== 'gemini') {
     assertProviderReady(providerCfg);
-    if (providerCfg.protocol === 'anthropic') {
-      return await executeAnthropicStream(providerCfg, {
-        promptText: fullPrompt,
-        history: request.isVision ? [] : request.history,
-        cleanBase64,
-        mimeType,
-        onChunk,
-        signal
-      });
+    try {
+      const ok = providerCfg.protocol === 'anthropic'
+        ? await executeAnthropicStream(providerCfg, {
+            promptText: fullPrompt,
+            history: request.isVision ? [] : request.history,
+            cleanBase64,
+            mimeType,
+            onChunk,
+            signal
+          })
+        : await executeOpenAICompatStream(providerCfg, {
+            promptText: fullPrompt,
+            history: request.isVision ? [] : request.history,
+            imageDataUrl,
+            onChunk,
+            signal
+          });
+      recordProfileUsage(providerCfg.profileId, null);
+      return ok;
+    } catch (provErr) {
+      recordProfileUsage(providerCfg.profileId, provErr);
+      throw provErr;
     }
-    return await executeOpenAICompatStream(providerCfg, {
-      promptText: fullPrompt,
-      history: request.isVision ? [] : request.history,
-      imageDataUrl,
-      onChunk,
-      signal
-    });
   }
+
+  const activeGeminiKey = (providerCfg.apiKey || '').trim();
+  const activeGeminiModel = providerCfg.model || geminiModel || 'auto';
 
   // 1. Gemini Vision Streaming
   if (request.isVision && cleanBase64) {
-    if (!geminiApiKey || !geminiApiKey.trim()) {
-      throw new Error('Please enter an API key (Google Gemini, OpenAI, Claude, or Custom API) in ⚙️ Settings to analyze diagrams and formulas.');
+    if (!activeGeminiKey) {
+      throw new Error('Please enter an API key (Google Gemini, NVIDIA, OpenAI, Claude, or Custom API) in ⚙️ Settings to analyze diagrams and formulas.');
     }
     const visionContents = [
       {
@@ -524,15 +534,22 @@ async function handleStreamingRequest(request, onChunk, signal) {
         ]
       }
     ];
-    return await executeGeminiStream(geminiApiKey.trim(), {
-      contents: visionContents,
-      promptText: fullPrompt,
-      imageBase64: cleanBase64,
-      preferredModel: geminiModel,
-      thinkingLevel: activeThinking,
-      onChunk,
-      signal
-    });
+    try {
+      const ok = await executeGeminiStream(activeGeminiKey, {
+        contents: visionContents,
+        promptText: fullPrompt,
+        imageBase64: cleanBase64,
+        preferredModel: activeGeminiModel,
+        thinkingLevel: activeThinking,
+        onChunk,
+        signal
+      });
+      recordProfileUsage(providerCfg.profileId, null);
+      return ok;
+    } catch (gemErr) {
+      recordProfileUsage(providerCfg.profileId, gemErr);
+      throw gemErr;
+    }
   }
 
   // 2. Build Gemini multi-turn contents array if history is supplied
@@ -566,16 +583,23 @@ async function handleStreamingRequest(request, onChunk, signal) {
   }
 
   // 3. Call Google Gemini API if configured
-  if (geminiApiKey && geminiApiKey.trim()) {
-    return await executeGeminiStream(geminiApiKey.trim(), {
-      contents,
-      promptText: promptWithHistory,
-      imageBase64: null,
-      preferredModel: geminiModel,
-      thinkingLevel: activeThinking,
-      onChunk,
-      signal
-    });
+  if (activeGeminiKey) {
+    try {
+      const ok = await executeGeminiStream(activeGeminiKey, {
+        contents,
+        promptText: promptWithHistory,
+        imageBase64: null,
+        preferredModel: activeGeminiModel,
+        thinkingLevel: activeThinking,
+        onChunk,
+        signal
+      });
+      recordProfileUsage(providerCfg.profileId, null);
+      return ok;
+    } catch (gemErr) {
+      recordProfileUsage(providerCfg.profileId, gemErr);
+      throw gemErr;
+    }
   }
 
   // 4. Legacy custom HTTP endpoint fallback (Ollama / local server URL in Web Custom App field)
@@ -1419,11 +1443,17 @@ async function callGeminiNonStreaming(apiKey, contents, promptText, imageBase64,
 }
 
 // =========================================================================
-// Multi-Provider AI API Support (OpenAI, Anthropic Claude, Groq, OpenRouter, DeepSeek, Custom)
+// Multi-Provider & Multi-Key Profile Engine (Gemini, NVIDIA, OpenAI, Claude, Groq, OpenRouter, DeepSeek, Custom)
 // =========================================================================
 
 const AI_PROVIDERS = {
   gemini: { label: 'Google Gemini', protocol: 'gemini' },
+  nvidia: {
+    label: 'NVIDIA NIM',
+    protocol: 'openai',
+    baseUrl: 'https://integrate.api.nvidia.com/v1',
+    defaultModel: 'meta/llama-3.3-70b-instruct'
+  },
   openai: {
     label: 'OpenAI',
     protocol: 'openai',
@@ -1476,6 +1506,37 @@ function isLocalEndpointUrl(url) {
 }
 
 function getActiveProviderConfig(storage) {
+  const profiles = Array.isArray(storage?.apiProfiles) ? storage.apiProfiles : [];
+  if (storage?.activeProfileId && profiles.length > 0) {
+    const activeProf = profiles.find((p) => p && p.id === storage.activeProfileId);
+    if (activeProf) {
+      const providerId = AI_PROVIDERS[activeProf.provider] ? activeProf.provider : 'gemini';
+      const meta = AI_PROVIDERS[providerId];
+      if (providerId === 'gemini') {
+        return {
+          providerId: 'gemini',
+          label: meta.label,
+          protocol: 'gemini',
+          profileId: activeProf.id,
+          profileName: activeProf.name || meta.label,
+          apiKey: (activeProf.apiKey || '').trim(),
+          model: (activeProf.model || storage?.geminiModel || 'auto').trim(),
+          thinkingLevel: activeProf.thinkingLevel || storage?.thinkingLevel || 'LOW'
+        };
+      }
+      return {
+        providerId,
+        label: meta.label,
+        protocol: meta.protocol,
+        profileId: activeProf.id,
+        profileName: activeProf.name || meta.label,
+        baseUrl: normalizeBaseUrl(activeProf.baseUrl, meta.baseUrl),
+        apiKey: (activeProf.apiKey || '').trim(),
+        model: (activeProf.model || meta.defaultModel || '').trim()
+      };
+    }
+  }
+
   const rawId = storage?.activeApiProvider || 'gemini';
   const providerId = AI_PROVIDERS[rawId] ? rawId : 'gemini';
   const meta = AI_PROVIDERS[providerId];
@@ -1484,8 +1545,10 @@ function getActiveProviderConfig(storage) {
       providerId: 'gemini',
       label: meta.label,
       protocol: 'gemini',
+      profileId: null,
       apiKey: (storage?.geminiApiKey || '').trim(),
-      model: storage?.geminiModel || 'auto'
+      model: storage?.geminiModel || 'auto',
+      thinkingLevel: storage?.thinkingLevel || 'LOW'
     };
   }
   const saved = (storage?.providerConfigs && storage.providerConfigs[providerId]) || {};
@@ -1495,10 +1558,39 @@ function getActiveProviderConfig(storage) {
     providerId,
     label: meta.label,
     protocol: meta.protocol,
+    profileId: null,
     baseUrl,
     apiKey: (saved.apiKey || '').trim(),
     model
   };
+}
+
+function recordProfileUsage(profileId, err = null) {
+  if (!profileId || !chrome?.storage?.local) return;
+  try {
+    chrome.storage.local.get(['apiProfiles'], (data) => {
+      const list = Array.isArray(data?.apiProfiles) ? data.apiProfiles : [];
+      const idx = list.findIndex((p) => p && p.id === profileId);
+      if (idx === -1) return;
+      const updated = [...list];
+      const cur = { ...updated[idx], lastUsedAt: Date.now() };
+      if (!err) {
+        cur.usageCount = (cur.usageCount || 0) + 1;
+        cur.lastError = '';
+      } else {
+        const msg = (err.message || '').toLowerCase();
+        if (err.isRateLimit || /429|quota|rate limit|credit balance|402/.test(msg)) {
+          cur.lastError = 'Limit / Quota hit';
+        } else if (err.isFatalAuthError || /401|invalid.*key|unauthorized/.test(msg)) {
+          cur.lastError = 'Invalid Key';
+        } else {
+          cur.lastError = 'Request error';
+        }
+      }
+      updated[idx] = cur;
+      chrome.storage.local.set({ apiProfiles: updated });
+    });
+  } catch (e) {}
 }
 
 function assertProviderReady(cfg) {
@@ -1518,21 +1610,25 @@ function classifyProviderHttpError(label, status, errMessage, isVision = false) 
   const lower = msg.toLowerCase();
 
   if (status === 401 || lower.includes('invalid_api_key') || lower.includes('incorrect api key') || lower.includes('authentication_error') || lower.includes('unauthorized')) {
-    const err = new Error(`Invalid or expired ${label} API key. Open ⚙️ Settings to update it.`);
+    const err = new Error(`Invalid or expired ${label} API key. Switch keys in header or update in ⚙️ Settings.`);
     err.isFatalAuthError = true;
     return err;
   }
-  if (status === 402 || lower.includes('insufficient_quota') || lower.includes('credit balance is too low')) {
-    return new Error(`${label} billing/credit limit reached (${msg || `HTTP ${status}`}).`);
+  if (status === 402 || lower.includes('insufficient_quota') || lower.includes('credit balance is too low') || lower.includes('credits')) {
+    const err = new Error(`${label} billing/credits exhausted (${msg || `HTTP ${status}`}). Switch to another API key profile from the header!`);
+    err.isRateLimit = true;
+    return err;
   }
-  if (status === 429 || lower.includes('rate_limit') || lower.includes('rate limit')) {
-    return new Error(`${label} rate limit reached (HTTP 429). Wait a moment and retry.`);
+  if (status === 429 || lower.includes('rate_limit') || lower.includes('rate limit') || lower.includes('too many requests')) {
+    const err = new Error(`${label} rate limit reached (HTTP 429). Click the key pill in the header to switch to another key!`);
+    err.isRateLimit = true;
+    return err;
   }
   if (status === 404) {
     return new Error(`${label} model or endpoint URL not found (HTTP 404): ${msg || 'Check Base URL and Model ID in ⚙️ Settings.'}`);
   }
-  if (isVision && status === 400 && (lower.includes('image') || lower.includes('vision') || lower.includes('multimodal') || lower.includes('content'))) {
-    return new Error(`The selected ${label} model rejected the image input (${msg || 'HTTP 400'}). Try a vision-capable model like gpt-4o-mini, claude-sonnet-4, or Gemini.`);
+  if (isVision && (status === 400 || status === 422) && (lower.includes('image') || lower.includes('vision') || lower.includes('multimodal') || lower.includes('content'))) {
+    return new Error(`The selected ${label} model rejected the image input (${msg || `HTTP ${status}`}). Try a vision-capable model like gpt-4o-mini, claude-sonnet-4, meta/llama-3.2-90b-vision-instruct, or Gemini.`);
   }
   return new Error(`${label} API error (${msg || `HTTP ${status}`})`);
 }
@@ -1655,7 +1751,7 @@ async function readSseLines(res, signal, stallMs, onDataPayload) {
   }
 }
 
-async function executeOpenAICompatStream(cfg, { promptText, history, imageDataUrl, onChunk, signal }) {
+async function executeOpenAICompatStream(cfg, { promptText, history, imageDataUrl, onChunk, signal, omitMaxTokens = false }) {
   const { isOllamaNative, chatUrl } = buildOpenAiEndpoints(cfg.baseUrl);
   if (isOllamaNative) {
     const text = await callCustomEndpoint(chatUrl, promptText, '', signal, cfg.model, cfg.apiKey);
@@ -1669,6 +1765,9 @@ async function executeOpenAICompatStream(cfg, { promptText, history, imageDataUr
     messages,
     stream: true
   };
+  if (!omitMaxTokens) {
+    body.max_tokens = 4096;
+  }
 
   const res = await fetchWithTimeout(
     chatUrl,
@@ -1684,6 +1783,9 @@ async function executeOpenAICompatStream(cfg, { promptText, history, imageDataUr
   if (!res.ok) {
     const errData = await res.json().catch(() => null);
     const errMsg = errData?.error?.message || errData?.message || `HTTP ${res.status}`;
+    if (!omitMaxTokens && res.status === 400 && /max_tokens/i.test(errMsg)) {
+      return await executeOpenAICompatStream(cfg, { promptText, history, imageDataUrl, onChunk, signal, omitMaxTokens: true });
+    }
     throw classifyProviderHttpError(cfg.label, res.status, errMsg, Boolean(imageDataUrl));
   }
 
@@ -1971,10 +2073,12 @@ async function testProviderConnection(req) {
     await callAnthropicSync({ ...cfg, model: testModel }, { promptText: 'Reply with OK.', history: [], maxTokens: 16 });
     const latencyMs = Date.now() - t0;
     const allModels = [...new Set([testModel, ...models])];
-    await chrome.storage.local.get(['providerConfigs']).then(({ providerConfigs }) => {
-      const next = { ...(providerConfigs || {}), [providerId]: { apiKey: cfg.apiKey, baseUrl: cfg.baseUrl, model: testModel } };
-      return chrome.storage.local.set({ providerConfigs: next });
-    });
+    if (!req.skipGlobalSave) {
+      await chrome.storage.local.get(['providerConfigs']).then(({ providerConfigs }) => {
+        const next = { ...(providerConfigs || {}), [providerId]: { apiKey: cfg.apiKey, baseUrl: cfg.baseUrl, model: testModel } };
+        return chrome.storage.local.set({ providerConfigs: next });
+      });
+    }
     return { provider: providerId, verifiedModel: testModel, models: allModels, latencyMs, baseUrl: cfg.baseUrl };
   }
 
@@ -1984,19 +2088,29 @@ async function testProviderConnection(req) {
   const latencyMs = Date.now() - t0;
   const allModels = [...new Set([testModel, ...models])].filter(Boolean);
 
-  const stored = await chrome.storage.local.get(['providerConfigs']);
-  const nextConfigs = {
-    ...(stored.providerConfigs || {}),
-    [providerId]: { apiKey: cfg.apiKey, baseUrl: cfg.baseUrl, model: testModel }
-  };
-  await chrome.storage.local.set({ providerConfigs: nextConfigs });
+  if (!req.skipGlobalSave) {
+    const stored = await chrome.storage.local.get(['providerConfigs']);
+    const nextConfigs = {
+      ...(stored.providerConfigs || {}),
+      [providerId]: { apiKey: cfg.apiKey, baseUrl: cfg.baseUrl, model: testModel }
+    };
+    await chrome.storage.local.set({ providerConfigs: nextConfigs });
+  }
 
   return { provider: providerId, verifiedModel: testModel, models: allModels, latencyMs, baseUrl: cfg.baseUrl };
 }
 
 // Vision non-streaming handler (fallback when stream port unavailable)
 async function handleGeminiVision(prompt, base64Image) {
-  const storage = await chrome.storage.local.get(['activeApiProvider', 'providerConfigs', 'geminiApiKey', 'geminiModel', 'thinkingLevel']);
+  const storage = await chrome.storage.local.get([
+    'activeProfileId',
+    'apiProfiles',
+    'activeApiProvider',
+    'providerConfigs',
+    'geminiApiKey',
+    'geminiModel',
+    'thinkingLevel'
+  ]);
   const cleanImage = base64Image || '';
   const imageDataUrl = cleanImage.startsWith('data:') ? cleanImage : `data:image/png;base64,${cleanImage}`;
   const mimeMatch = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,/);
@@ -2009,17 +2123,24 @@ async function handleGeminiVision(prompt, base64Image) {
   const providerCfg = getActiveProviderConfig(storage);
   if (providerCfg.providerId !== 'gemini') {
     assertProviderReady(providerCfg);
-    if (providerCfg.protocol === 'anthropic') {
-      return await callAnthropicSync(providerCfg, { promptText: visionPrompt, history: [], cleanBase64, mimeType });
+    try {
+      const text = providerCfg.protocol === 'anthropic'
+        ? await callAnthropicSync(providerCfg, { promptText: visionPrompt, history: [], cleanBase64, mimeType })
+        : await callOpenAICompatSync(providerCfg, { promptText: visionPrompt, history: [], imageDataUrl });
+      recordProfileUsage(providerCfg.profileId, null);
+      return text;
+    } catch (e) {
+      recordProfileUsage(providerCfg.profileId, e);
+      throw e;
     }
-    return await callOpenAICompatSync(providerCfg, { promptText: visionPrompt, history: [], imageDataUrl });
   }
 
-  const { geminiApiKey, geminiModel, thinkingLevel } = storage;
-  if (!geminiApiKey || !geminiApiKey.trim()) {
-    throw new Error('Please enter an API key (Google Gemini, OpenAI, Claude, or Custom API) in ⚙️ Settings to analyze diagrams and formulas.');
+  const activeGeminiKey = (providerCfg.apiKey || '').trim();
+  const activeGeminiModel = providerCfg.model || storage.geminiModel || 'auto';
+  const activeThinking = (providerCfg.thinkingLevel || storage.thinkingLevel || 'LOW').toUpperCase();
+  if (!activeGeminiKey) {
+    throw new Error('Please enter an API key (Google Gemini, NVIDIA, OpenAI, Claude, or Custom API) in ⚙️ Settings to analyze diagrams and formulas.');
   }
-  const cleanKey = geminiApiKey.trim();
 
   const contents = [
     {
@@ -2031,12 +2152,21 @@ async function handleGeminiVision(prompt, base64Image) {
     }
   ];
 
-  return await callGeminiNonStreaming(cleanKey, contents, visionPrompt, cleanBase64, geminiModel, (thinkingLevel || 'LOW').toUpperCase());
+  try {
+    const text = await callGeminiNonStreaming(activeGeminiKey, contents, visionPrompt, cleanBase64, activeGeminiModel, activeThinking);
+    recordProfileUsage(providerCfg.profileId, null);
+    return text;
+  } catch (e) {
+    recordProfileUsage(providerCfg.profileId, e);
+    throw e;
+  }
 }
 
 // Text non-streaming handler (fallback when stream port disconnects before chunks)
 async function handleGeminiExplanation(userPrompt, selectedText, history = []) {
   const storage = await chrome.storage.local.get([
+    'activeProfileId',
+    'apiProfiles',
     'activeApiProvider',
     'providerConfigs',
     'geminiApiKey',
@@ -2047,7 +2177,7 @@ async function handleGeminiExplanation(userPrompt, selectedText, history = []) {
     'defaultEngine',
     'selectedEngine'
   ]);
-  const { geminiApiKey, geminiModel, thinkingLevel, customEndpoint, lastEngine, defaultEngine, selectedEngine } = storage;
+  const { geminiModel, thinkingLevel, customEndpoint, lastEngine, defaultEngine, selectedEngine } = storage;
 
   let fullPrompt = '';
   if (userPrompt && selectedText && userPrompt.includes(selectedText)) {
@@ -2061,13 +2191,23 @@ async function handleGeminiExplanation(userPrompt, selectedText, history = []) {
   const providerCfg = getActiveProviderConfig(storage);
   if (providerCfg.providerId !== 'gemini') {
     assertProviderReady(providerCfg);
-    if (providerCfg.protocol === 'anthropic') {
-      return await callAnthropicSync(providerCfg, { promptText: fullPrompt, history });
+    try {
+      const text = providerCfg.protocol === 'anthropic'
+        ? await callAnthropicSync(providerCfg, { promptText: fullPrompt, history })
+        : await callOpenAICompatSync(providerCfg, { promptText: fullPrompt, history });
+      recordProfileUsage(providerCfg.profileId, null);
+      return text;
+    } catch (e) {
+      recordProfileUsage(providerCfg.profileId, e);
+      throw e;
     }
-    return await callOpenAICompatSync(providerCfg, { promptText: fullPrompt, history });
   }
 
-  if (geminiApiKey && geminiApiKey.trim()) {
+  const activeGeminiKey = (providerCfg.apiKey || '').trim();
+  const activeGeminiModel = providerCfg.model || geminiModel || 'auto';
+  const activeThinking = (providerCfg.thinkingLevel || thinkingLevel || 'LOW').toUpperCase();
+
+  if (activeGeminiKey) {
     const contents = [];
     if (Array.isArray(history)) {
       for (const turn of history.slice(-8)) {
@@ -2077,7 +2217,14 @@ async function handleGeminiExplanation(userPrompt, selectedText, history = []) {
       }
     }
     contents.push({ role: 'user', parts: [{ text: fullPrompt }] });
-    return await callGeminiNonStreaming(geminiApiKey.trim(), contents, fullPrompt, null, geminiModel, (thinkingLevel || 'LOW').toUpperCase());
+    try {
+      const text = await callGeminiNonStreaming(activeGeminiKey, contents, fullPrompt, null, activeGeminiModel, activeThinking);
+      recordProfileUsage(providerCfg.profileId, null);
+      return text;
+    } catch (e) {
+      recordProfileUsage(providerCfg.profileId, e);
+      throw e;
+    }
   }
 
   const isCustomPreferred =
@@ -2149,7 +2296,7 @@ async function callCustomEndpoint(endpointUrl, fullPrompt, rawText, signal, mode
 }
 
 // Full Connection Verification: ListModels + real live 1-token inference check
-async function testGeminiKey(apiKey) {
+async function testGeminiKey(apiKey, options = {}) {
   const cleanKey = (apiKey || '').trim();
   if (!cleanKey) throw new Error('Please enter an API key.');
 
@@ -2187,10 +2334,12 @@ async function testGeminiKey(apiKey) {
     throw new Error(`API key listed ${discovered.models.length} models, but test inference failed (${probeErrors[0] || 'unknown error'}).`);
   }
 
-  await chrome.storage.local.set({
-    geminiApiKey: cleanKey,
-    workingGeminiModel: verifiedModel
-  });
+  if (!options?.skipGlobalSave) {
+    await chrome.storage.local.set({
+      geminiApiKey: cleanKey,
+      workingGeminiModel: verifiedModel
+    });
+  }
 
   return {
     models: discovered.models,
