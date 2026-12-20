@@ -18,24 +18,29 @@
   let hostElement = null;
   let selectionDebounceTimer = null;
   let currentTargetLanguage = 'English';
-  let currentUiTheme = 'horizon';
+  let currentUiTheme = 'slate';
   let activeStreamPort = null;
   let currentIsTranslation = false;
   let currentPromptPrefix = '';
   let popoverHistory = [];
 
   const THEME_ALIASES = {
-    nebula: 'horizon',
-    ocean: 'lagoon',
-    emerald: 'matcha',
-    sunset: 'crimson'
+    nebula: 'slate',
+    horizon: 'slate',
+    crimson: 'slate',
+    ocean: 'midnight',
+    lagoon: 'midnight',
+    emerald: 'sage',
+    matcha: 'sage',
+    champagne: 'warm',
+    sunset: 'warm'
   };
-  const VALID_THEMES = new Set(['horizon', 'lagoon', 'champagne', 'matcha', 'crimson', 'daylight']);
+  const VALID_THEMES = new Set(['slate', 'daylight', 'midnight', 'sage', 'warm']);
 
   function normalizeThemeName(name) {
-    if (!name) return 'horizon';
+    if (!name) return 'slate';
     if (VALID_THEMES.has(name)) return name;
-    return THEME_ALIASES[name] || 'horizon';
+    return THEME_ALIASES[name] || 'slate';
   }
 
   function applyHostTheme(themeName) {
@@ -212,92 +217,78 @@
         all: initial;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
         z-index: 2147483647;
-        --m-surface: linear-gradient(155deg, rgba(28, 12, 46, 0.94), rgba(14, 7, 26, 0.97));
-        --m-pill-bg: linear-gradient(135deg, rgba(27, 13, 46, 0.94), rgba(13, 6, 26, 0.96));
-        --m-header-bg: linear-gradient(135deg, rgba(244, 63, 94, 0.16), rgba(34, 211, 238, 0.08));
-        --m-border: rgba(251, 113, 133, 0.44);
-        --m-glow: rgba(244, 63, 94, 0.34);
-        --m-accent-grad: linear-gradient(135deg, #f43f5e 0%, #ec4899 52%, #f59e0b 100%);
-        --m-beam-grad: linear-gradient(90deg, #f43f5e, #f59e0b, #22d3ee);
-        --m-accent: #fb7185;
+        --m-surface: rgba(21, 27, 35, 0.97);
+        --m-pill-bg: rgba(21, 27, 35, 0.96);
+        --m-header-bg: rgba(25, 32, 42, 0.98);
+        --m-border: rgba(240, 246, 252, 0.14);
+        --m-glow: rgba(0, 0, 0, 0.45);
+        --m-accent-grad: linear-gradient(135deg, #2563eb 0%, #3b82f6 100%);
+        --m-beam-grad: #2563eb;
+        --m-accent: #60a5fa;
+        --m-cyan: #38bdf8;
+        --m-text: #f0f6fc;
+        --m-body-text: #c9d1d9;
+        --m-muted: #8b949e;
+        --m-input-bg: #0d1117;
+        --m-chip-bg: rgba(255, 255, 255, 0.06);
+      }
+      :host([data-theme="midnight"]) {
+        --m-surface: rgba(18, 26, 43, 0.97);
+        --m-pill-bg: rgba(18, 26, 43, 0.96);
+        --m-header-bg: rgba(21, 31, 51, 0.98);
+        --m-border: rgba(148, 163, 184, 0.2);
+        --m-accent-grad: linear-gradient(135deg, #0284c7 0%, #0ea5e9 100%);
+        --m-beam-grad: #0ea5e9;
+        --m-accent: #38bdf8;
         --m-cyan: #22d3ee;
-        --m-text: #fdf4ff;
-        --m-body-text: #f1d5eb;
-        --m-muted: #c4a7c8;
-        --m-input-bg: rgba(255, 255, 255, 0.07);
-        --m-chip-bg: rgba(255, 255, 255, 0.07);
+        --m-text: #f1f5f9;
+        --m-body-text: #cbd5e1;
+        --m-muted: #94a3b8;
+        --m-input-bg: #0b111e;
       }
-      :host([data-theme="lagoon"]) {
-        --m-surface: linear-gradient(155deg, rgba(6, 33, 45, 0.95), rgba(3, 18, 26, 0.97));
-        --m-pill-bg: linear-gradient(135deg, rgba(6, 33, 45, 0.94), rgba(3, 18, 26, 0.97));
-        --m-header-bg: linear-gradient(135deg, rgba(6, 182, 212, 0.16), rgba(52, 211, 153, 0.08));
-        --m-border: rgba(34, 211, 238, 0.46);
-        --m-glow: rgba(6, 182, 212, 0.34);
-        --m-accent-grad: linear-gradient(135deg, #0d9488 0%, #06b6d4 52%, #38bdf8 100%);
-        --m-beam-grad: linear-gradient(90deg, #0d9488, #06b6d4, #34d399);
-        --m-accent: #22d3ee;
-        --m-cyan: #34d399;
-        --m-text: #ecfeff;
-        --m-body-text: #bae6fd;
-        --m-muted: #7dd3fc;
-      }
-      :host([data-theme="champagne"]) {
-        --m-surface: linear-gradient(155deg, rgba(31, 22, 13, 0.95), rgba(16, 11, 6, 0.98));
-        --m-pill-bg: linear-gradient(135deg, rgba(31, 22, 13, 0.95), rgba(16, 11, 6, 0.97));
-        --m-header-bg: linear-gradient(135deg, rgba(245, 158, 11, 0.16), rgba(96, 165, 250, 0.08));
-        --m-border: rgba(251, 191, 36, 0.46);
-        --m-glow: rgba(245, 158, 11, 0.32);
-        --m-accent-grad: linear-gradient(135deg, #d97706 0%, #f59e0b 52%, #fb7185 100%);
-        --m-beam-grad: linear-gradient(90deg, #d97706, #fbbf24, #60a5fa);
-        --m-accent: #fbbf24;
-        --m-cyan: #60a5fa;
-        --m-text: #fefce8;
-        --m-body-text: #fde68a;
-        --m-muted: #d6bc8b;
-      }
-      :host([data-theme="matcha"]) {
-        --m-surface: linear-gradient(155deg, rgba(10, 32, 23, 0.95), rgba(5, 17, 12, 0.97));
-        --m-pill-bg: linear-gradient(135deg, rgba(10, 32, 23, 0.95), rgba(5, 17, 12, 0.97));
-        --m-header-bg: linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(251, 146, 60, 0.08));
-        --m-border: rgba(52, 211, 153, 0.46);
-        --m-glow: rgba(16, 185, 129, 0.32);
-        --m-accent-grad: linear-gradient(135deg, #059669 0%, #10b981 55%, #84cc16 100%);
-        --m-beam-grad: linear-gradient(90deg, #059669, #a3e635, #fb923c);
+      :host([data-theme="sage"]) {
+        --m-surface: rgba(19, 27, 23, 0.97);
+        --m-pill-bg: rgba(19, 27, 23, 0.96);
+        --m-header-bg: rgba(23, 33, 28, 0.98);
+        --m-border: rgba(167, 243, 208, 0.16);
+        --m-accent-grad: linear-gradient(135deg, #059669 0%, #10b981 100%);
+        --m-beam-grad: #10b981;
         --m-accent: #34d399;
-        --m-cyan: #fb923c;
-        --m-text: #ecfdf5;
-        --m-body-text: #a7f3d0;
-        --m-muted: #86c7aa;
+        --m-cyan: #2dd4bf;
+        --m-text: #f0fdf4;
+        --m-body-text: #d1fae5;
+        --m-muted: #8faea0;
+        --m-input-bg: #0b100e;
       }
-      :host([data-theme="crimson"]) {
-        --m-surface: linear-gradient(155deg, rgba(24, 11, 21, 0.95), rgba(11, 5, 10, 0.98));
-        --m-pill-bg: linear-gradient(135deg, rgba(24, 11, 21, 0.95), rgba(11, 5, 10, 0.98));
-        --m-header-bg: linear-gradient(135deg, rgba(225, 29, 72, 0.18), rgba(34, 211, 238, 0.08));
-        --m-border: rgba(244, 63, 94, 0.48);
-        --m-glow: rgba(225, 29, 72, 0.36);
-        --m-accent-grad: linear-gradient(135deg, #e11d48 0%, #f43f5e 52%, #06b6d4 100%);
-        --m-beam-grad: linear-gradient(90deg, #e11d48, #f43f5e, #22d3ee);
-        --m-accent: #fb7185;
-        --m-cyan: #22d3ee;
-        --m-text: #fff1f2;
-        --m-body-text: #fecdd3;
-        --m-muted: #cca1ac;
+      :host([data-theme="warm"]) {
+        --m-surface: rgba(28, 26, 23, 0.97);
+        --m-pill-bg: rgba(28, 26, 23, 0.96);
+        --m-header-bg: rgba(34, 32, 28, 0.98);
+        --m-border: rgba(245, 245, 244, 0.16);
+        --m-accent-grad: linear-gradient(135deg, #b45309 0%, #d97706 100%);
+        --m-beam-grad: #d97706;
+        --m-accent: #f59e0b;
+        --m-cyan: #fbbf24;
+        --m-text: #fafaf9;
+        --m-body-text: #e7e5e4;
+        --m-muted: #a8a29e;
+        --m-input-bg: #131210;
       }
       :host([data-theme="daylight"]) {
-        --m-surface: linear-gradient(155deg, rgba(255, 249, 247, 0.96), rgba(245, 242, 255, 0.97));
-        --m-pill-bg: linear-gradient(135deg, rgba(255, 250, 248, 0.95), rgba(243, 240, 255, 0.96));
-        --m-header-bg: linear-gradient(135deg, rgba(251, 113, 133, 0.14), rgba(56, 189, 248, 0.12));
-        --m-border: rgba(225, 29, 72, 0.32);
-        --m-glow: rgba(147, 51, 234, 0.18);
-        --m-accent-grad: linear-gradient(135deg, #e11d48 0%, #9333ea 55%, #0284c7 100%);
-        --m-beam-grad: linear-gradient(90deg, #fb7185, #a855f7, #38bdf8);
-        --m-accent: #e11d48;
+        --m-surface: rgba(255, 255, 255, 0.98);
+        --m-pill-bg: rgba(255, 255, 255, 0.98);
+        --m-header-bg: #f8fafc;
+        --m-border: #cbd5e1;
+        --m-glow: rgba(15, 23, 42, 0.14);
+        --m-accent-grad: linear-gradient(135deg, #1d4ed8 0%, #2563eb 100%);
+        --m-beam-grad: #2563eb;
+        --m-accent: #2563eb;
         --m-cyan: #0284c7;
-        --m-text: #17122b;
-        --m-body-text: #2e2449;
-        --m-muted: #6b5f86;
-        --m-input-bg: rgba(109, 40, 217, 0.06);
-        --m-chip-bg: rgba(109, 40, 217, 0.07);
+        --m-text: #0f172a;
+        --m-body-text: #334155;
+        --m-muted: #64748b;
+        --m-input-bg: #f1f5f9;
+        --m-chip-bg: #f1f5f9;
       }
       .omni-floating-pill {
         position: fixed;

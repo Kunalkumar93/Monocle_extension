@@ -89,25 +89,29 @@ document.addEventListener('DOMContentLoaded', async () => {
   const btnSettings = document.getElementById('btn-settings');
   const btnOpenExternal = document.getElementById('btn-open-external');
 
-  const STUDIO_THEMES = ['horizon', 'lagoon', 'champagne', 'matcha', 'crimson', 'daylight'];
+  const STUDIO_THEMES = ['slate', 'daylight', 'midnight', 'sage', 'warm'];
   const LEGACY_THEME_MAP = {
-    nebula: 'horizon',
-    ocean: 'lagoon',
-    emerald: 'matcha',
-    sunset: 'crimson',
+    nebula: 'slate',
+    horizon: 'slate',
+    crimson: 'slate',
+    ocean: 'midnight',
+    lagoon: 'midnight',
+    emerald: 'sage',
+    matcha: 'sage',
+    champagne: 'warm',
+    sunset: 'warm',
     daylight: 'daylight'
   };
   const ALL_THEME_CLASSES = [...STUDIO_THEMES, ...Object.keys(LEGACY_THEME_MAP)];
   const THEME_LABELS = {
-    horizon: '🌅 Sunset Prism',
-    lagoon: '🌊 Biolum Lagoon',
-    champagne: '🥂 Gold & Noir',
-    matcha: '🎋 Matcha Copper',
-    crimson: '⛩️ Kyoto Neon',
-    daylight: '🤍 Opal Daylight'
+    slate: '🌑 Dark Slate',
+    daylight: '☀️ Clean Paper',
+    midnight: '🌌 Midnight Navy',
+    sage: '🌲 Pine Dark',
+    warm: '☕ Espresso'
   };
-  const CURRENT_THEME_VERSION = 2;
-  let currentUiTheme = 'horizon';
+  const CURRENT_THEME_VERSION = 3;
+  let currentUiTheme = 'slate';
   let currentApiProvider = 'gemini';
   let currentHasApiKey = false;
   let currentActiveModelName = 'auto';
@@ -125,19 +129,21 @@ document.addEventListener('DOMContentLoaded', async () => {
       label: 'NVIDIA NIM',
       icon: '🟢',
       keyTitle: 'NVIDIA NIM API Key',
-      helpDesc: 'Run Llama 3.3, Nemotron Ultra, DeepSeek R1, Qwen Coder & Llama Vision via build.nvidia.com.',
+      helpDesc: 'Requires the secret key starting with "nvapi-..." (not the key nickname like NVIDIABuild-...).',
       keyPlaceholder: 'nvapi-...',
       baseUrl: 'https://integrate.api.nvidia.com/v1',
-      defaultModel: 'meta/llama-3.3-70b-instruct',
+      defaultModel: 'meta/llama-3.1-70b-instruct',
       presets: [
-        'meta/llama-3.3-70b-instruct',
-        'nvidia/llama-3.1-nemotron-ultra-253b-v1',
+        'meta/llama-3.1-70b-instruct',
+        'nvidia/llama-3.3-nemotron-super-49b-v1.5',
+        'nvidia/nemotron-3-nano-30b-a3b',
+        'meta/llama-3.1-8b-instruct',
         'qwen/qwen2.5-coder-32b-instruct',
         'deepseek-ai/deepseek-r1',
         'meta/llama-3.2-90b-vision-instruct'
       ],
       keyLinkUrl: 'https://build.nvidia.com/settings/api-keys',
-      keyLinkText: '🔑 Get Free NVIDIA NIM Key (nvapi-...) ↗'
+      keyLinkText: '🔑 Copy Secret Token (nvapi-...) on build.nvidia.com ↗'
     },
     openai: {
       label: 'OpenAI',
@@ -214,10 +220,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
 
   function normalizeUiTheme(themeName) {
-    if (!themeName) return 'horizon';
+    if (!themeName) return 'slate';
     if (STUDIO_THEMES.includes(themeName)) return themeName;
     if (LEGACY_THEME_MAP[themeName]) return LEGACY_THEME_MAP[themeName];
-    return 'horizon';
+    return 'slate';
   }
 
   function applyUiTheme(themeName) {
@@ -950,7 +956,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
   editingProfileId = activeProfileId || savedApiProfiles[0]?.id || null;
 
-  const initialTheme = normalizeUiTheme(storage.uiTheme || 'horizon');
+  const initialTheme = normalizeUiTheme(
+    !storage.uiThemeVersion || storage.uiThemeVersion < CURRENT_THEME_VERSION
+      ? 'slate'
+      : (storage.uiTheme || 'slate')
+  );
   applyUiTheme(initialTheme);
   if (!storage.uiThemeVersion || storage.uiThemeVersion < CURRENT_THEME_VERSION) {
     chrome.storage.local.set({ uiTheme: initialTheme, uiThemeVersion: CURRENT_THEME_VERSION });
@@ -2464,6 +2474,15 @@ document.addEventListener('DOMContentLoaded', async () => {
           providerKeyStatus.style.display = 'block';
           providerKeyStatus.style.color = '#f87171';
           providerKeyStatus.textContent = `⚠️ Please enter a ${meta.label} API key first.`;
+        }
+        return;
+      }
+
+      if (providerId === 'nvidia' && !/^nvapi-/i.test(apiKey)) {
+        if (providerKeyStatus) {
+          providerKeyStatus.style.display = 'block';
+          providerKeyStatus.style.color = '#f87171';
+          providerKeyStatus.textContent = `⚠️ NVIDIA secret keys start with "nvapi-...". "${apiKey}" looks like the key name on build.nvidia.com — copy the actual nvapi-... token.`;
         }
         return;
       }

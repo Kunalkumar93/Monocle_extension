@@ -1452,7 +1452,15 @@ const AI_PROVIDERS = {
     label: 'NVIDIA NIM',
     protocol: 'openai',
     baseUrl: 'https://integrate.api.nvidia.com/v1',
-    defaultModel: 'meta/llama-3.3-70b-instruct'
+    defaultModel: 'meta/llama-3.1-70b-instruct',
+    fallbackModels: [
+      'meta/llama-3.1-70b-instruct',
+      'nvidia/llama-3.3-nemotron-super-49b-v1.5',
+      'nvidia/nemotron-3-nano-30b-a3b',
+      'meta/llama-3.1-8b-instruct',
+      'qwen/qwen2.5-coder-32b-instruct',
+      'deepseek-ai/deepseek-r1'
+    ]
   },
   openai: {
     label: 'OpenAI',
@@ -1600,9 +1608,36 @@ function assertProviderReady(cfg) {
   if (!cfg.apiKey && !(cfg.providerId === 'custom-api' && isLocalEndpointUrl(cfg.baseUrl))) {
     throw new Error(`Please enter your ${cfg.label} API key in ⚙️ Settings.`);
   }
+  if (cfg.providerId === 'nvidia' && !/^nvapi-/i.test(cfg.apiKey)) {
+    throw new Error(`NVIDIA NIM secret keys begin with "nvapi-..." ("${cfg.apiKey}" looks like a key name/label on build.nvidia.com). Copy the full secret key starting with nvapi-.`);
+  }
   if (!cfg.model && !cfg.baseUrl.includes('/api/')) {
     throw new Error(`Please choose or enter a Model ID for ${cfg.label} in ⚙️ Settings.`);
   }
+}
+
+async function readProviderErrorDetail(res) {
+  let parsed = null;
+  let raw = '';
+  if (typeof res.text === 'function') {
+    raw = await res.text().catch(() => '');
+    if (raw) {
+      try {
+        parsed = JSON.parse(raw);
+      } catch {}
+    }
+  } else if (typeof res.json === 'function') {
+    parsed = await res.json().catch(() => null);
+  }
+  const extracted =
+    parsed?.error?.message ||
+    parsed?.detail ||
+    parsed?.message ||
+    parsed?.title ||
+    parsed?.error?.code;
+  if (extracted && typeof extracted === 'string') return extracted.trim();
+  if (raw && raw.trim()) return raw.slice(0, 220).trim();
+  return `HTTP ${res.status}`;
 }
 
 function classifyProviderHttpError(label, status, errMessage, isVision = false) {
@@ -1624,11 +1659,14 @@ function classifyProviderHttpError(label, status, errMessage, isVision = false) 
     err.isRateLimit = true;
     return err;
   }
-  if (status === 404) {
-    return new Error(`${label} model or endpoint URL not found (HTTP 404): ${msg || 'Check Base URL and Model ID in ⚙️ Settings.'}`);
+  if (status === 404 || lower.includes('not found for account') || lower.includes('does not exist') || lower.includes('unknown model')) {
+    const err = new Error(`${label} model or endpoint unavailable (${msg || 'HTTP 404'}). Try 🔍 Test in ⚙️ Settings to pick an active model from your account.`);
+    err.isModelUnavailable = true;
+    return err;
   }
   if (isVision && (status === 400 || status === 422) && (lower.includes('image') || lower.includes('vision') || lower.includes('multimodal') || lower.includes('content'))) {
-    return new Error(`The selected ${label} model rejected the image input (${msg || `HTTP ${status}`}). Try a vision-capable model like gpt-4o-mini, claude-sonnet-4, meta/llama-3.2-90b-vision-instruct, or Gemini.`);
+    const err = new Error(`The selected ${label} model rejected the image input (${msg || `HTTP ${status}`}). Try a vision-capable model like gpt-4o-mini, claude-sonnet-4, meta/llama-3.2-90b-vision-instruct, or Gemini.`);
+    return err;
   }
   return new Error(`${label} API error (${msg || `HTTP ${status}`})`);
 }
@@ -1751,17 +1789,43 @@ async function readSseLines(res, signal, stallMs, onDataPayload) {
   }
 }
 
-async function executeOpenAICompatStream(cfg, { promptText, history, imageDataUrl, onChunk, signal, omitMaxTokens = false }) {
+async function persistFallbackProviderModel(cfg, workingModel) {
+  if (!workingModel || workingModel === cfg.model) return;
+  try {
+    const data = await chrome.storage.local.get(['apiProfiles', 'activeProfileId', 'providerConfigs']);
+    const updates = {};
+    if (cfg.profileId && Array.isArray(data?.apiProfiles)) {
+      const idx = data.apiProfiles.findIndex(p => p && p.id === cfg.profileId);
+      if (idx !== -1) {
+        const nextProfiles = [...data.apiProfiles];
+        nextProfiles[idx] = { ...nextProfiles[idx], model: workingModel };
+        updates.apiProfiles = nextProfiles;
+      }
+    }
+    if (!cfg.profileId || data?.activeProfileId === cfg.profileId) {
+      const curCfg = (data?.providerConfigs && data.providerConfigs[cfg.providerId]) || {};
+      updates.providerConfigs = {
+        ...(data?.providerConfigs || {}),
+        [cfg.providerId]: { ...curCfg, apiKey: cfg.apiKey, baseUrl: cfg.baseUrl, model: workingModel }
+      };
+    }
+    if (Object.keys(updates).length > 0) {
+      await chrome.storage.local.set(updates);
+    }
+  } catch (e) {}
+}
+
+async function attemptOpenAICompatStreamOnce(cfg, modelName, { promptText, history, imageDataUrl, onChunk, signal, omitMaxTokens = false }) {
   const { isOllamaNative, chatUrl } = buildOpenAiEndpoints(cfg.baseUrl);
   if (isOllamaNative) {
-    const text = await callCustomEndpoint(chatUrl, promptText, '', signal, cfg.model, cfg.apiKey);
+    const text = await callCustomEndpoint(chatUrl, promptText, '', signal, modelName, cfg.apiKey);
     onChunk(text);
     return true;
   }
 
   const messages = buildOpenAiMessages(promptText, history, imageDataUrl);
   const body = {
-    model: cfg.model,
+    model: modelName,
     messages,
     stream: true
   };
@@ -1781,10 +1845,9 @@ async function executeOpenAICompatStream(cfg, { promptText, history, imageDataUr
   );
 
   if (!res.ok) {
-    const errData = await res.json().catch(() => null);
-    const errMsg = errData?.error?.message || errData?.message || `HTTP ${res.status}`;
+    const errMsg = await readProviderErrorDetail(res);
     if (!omitMaxTokens && res.status === 400 && /max_tokens/i.test(errMsg)) {
-      return await executeOpenAICompatStream(cfg, { promptText, history, imageDataUrl, onChunk, signal, omitMaxTokens: true });
+      return await attemptOpenAICompatStreamOnce(cfg, modelName, { promptText, history, imageDataUrl, onChunk, signal, omitMaxTokens: true });
     }
     throw classifyProviderHttpError(cfg.label, res.status, errMsg, Boolean(imageDataUrl));
   }
@@ -1793,7 +1856,7 @@ async function executeOpenAICompatStream(cfg, { promptText, history, imageDataUr
   if (!res.body || ctype.includes('application/json')) {
     const data = await res.json();
     const text = extractOpenAiSyncText(data);
-    if (!text) throw new Error(`Empty response from ${cfg.label} (${cfg.model}).`);
+    if (!text) throw new Error(`Empty response from ${cfg.label} (${modelName}).`);
     onChunk(text);
     return true;
   }
@@ -1818,23 +1881,45 @@ async function executeOpenAICompatStream(cfg, { promptText, history, imageDataUr
 
   if (emittedAny) return true;
 
-  // Fallback to non-streaming once if SSE yielded no text chunks
-  const syncText = await callOpenAICompatSync(cfg, { promptText, history, imageDataUrl, signal });
+  const syncText = await attemptOpenAICompatSyncOnce(cfg, modelName, { promptText, history, imageDataUrl, signal });
   if (syncText) {
     onChunk(syncText);
     return true;
   }
-  throw new Error(`Empty stream response from ${cfg.label} (${cfg.model}).`);
+  throw new Error(`Empty stream response from ${cfg.label} (${modelName}).`);
 }
 
-async function callOpenAICompatSync(cfg, { promptText, history, imageDataUrl, maxTokens = 4096, signal }) {
+async function executeOpenAICompatStream(cfg, opts) {
+  try {
+    return await attemptOpenAICompatStreamOnce(cfg, cfg.model, opts);
+  } catch (err) {
+    if (!err.isModelUnavailable || opts.signal?.aborted) throw err;
+    const discovered = await discoverOpenAICompatModels(cfg);
+    const fallbacks = [...new Set([...discovered, ...(AI_PROVIDERS[cfg.providerId]?.fallbackModels || [])])]
+      .filter(m => m && m !== cfg.model)
+      .slice(0, 3);
+    for (const altModel of fallbacks) {
+      if (opts.signal?.aborted) throw err;
+      try {
+        await attemptOpenAICompatStreamOnce(cfg, altModel, opts);
+        await persistFallbackProviderModel(cfg, altModel);
+        return true;
+      } catch (e2) {
+        if (e2.isFatalAuthError || e2.isRateLimit || opts.signal?.aborted) throw e2;
+      }
+    }
+    throw err;
+  }
+}
+
+async function attemptOpenAICompatSyncOnce(cfg, modelName, { promptText, history, imageDataUrl, maxTokens = 4096, signal }) {
   const { isOllamaNative, chatUrl } = buildOpenAiEndpoints(cfg.baseUrl);
   if (isOllamaNative) {
-    return await callCustomEndpoint(chatUrl, promptText, '', signal, cfg.model, cfg.apiKey);
+    return await callCustomEndpoint(chatUrl, promptText, '', signal, modelName, cfg.apiKey);
   }
 
   const body = {
-    model: cfg.model,
+    model: modelName,
     messages: buildOpenAiMessages(promptText, history, imageDataUrl),
     stream: false
   };
@@ -1851,15 +1936,38 @@ async function callOpenAICompatSync(cfg, { promptText, history, imageDataUrl, ma
     signal
   );
 
-  const data = await res.json().catch(() => null);
   if (!res.ok) {
-    const errMsg = data?.error?.message || data?.message || `HTTP ${res.status}`;
+    const errMsg = await readProviderErrorDetail(res);
     throw classifyProviderHttpError(cfg.label, res.status, errMsg, Boolean(imageDataUrl));
   }
 
+  const data = await res.json().catch(() => null);
   const text = extractOpenAiSyncText(data);
-  if (!text) throw new Error(`Empty response from ${cfg.label} (${cfg.model}).`);
+  if (!text) throw new Error(`Empty response from ${cfg.label} (${modelName}).`);
   return text;
+}
+
+async function callOpenAICompatSync(cfg, opts) {
+  try {
+    return await attemptOpenAICompatSyncOnce(cfg, cfg.model, opts);
+  } catch (err) {
+    if (!err.isModelUnavailable || opts.signal?.aborted) throw err;
+    const discovered = await discoverOpenAICompatModels(cfg);
+    const fallbacks = [...new Set([...discovered, ...(AI_PROVIDERS[cfg.providerId]?.fallbackModels || [])])]
+      .filter(m => m && m !== cfg.model)
+      .slice(0, 3);
+    for (const altModel of fallbacks) {
+      if (opts.signal?.aborted) throw err;
+      try {
+        const text = await attemptOpenAICompatSyncOnce(cfg, altModel, opts);
+        await persistFallbackProviderModel(cfg, altModel);
+        return text;
+      } catch (e2) {
+        if (e2.isFatalAuthError || e2.isRateLimit || opts.signal?.aborted) throw e2;
+      }
+    }
+    throw err;
+  }
 }
 
 function buildAnthropicHeaders(apiKey) {
@@ -2007,10 +2115,28 @@ async function callAnthropicSync(cfg, { promptText, history, cleanBase64, mimeTy
   return text;
 }
 
+function rankOpenAiCompatModel(id, providerId) {
+  const l = (id || '').toLowerCase();
+  if (providerId === 'nvidia') {
+    if (l.startsWith('nvidia/llama-3.3-nemotron')) return 1000;
+    if (l.startsWith('nvidia/nemotron-3')) return 950;
+    if (l.startsWith('nvidia/')) return 900;
+    if (l.startsWith('meta/llama-3.3')) return 880;
+    if (l.startsWith('meta/llama-3.1-70b')) return 860;
+    if (l.startsWith('meta/llama-3')) return 840;
+    if (l.startsWith('qwen/qwen2.5-coder') || l.startsWith('qwen/qwen3')) return 800;
+    if (l.startsWith('deepseek-ai/')) return 780;
+    if (l.startsWith('google/gemma')) return 740;
+    if (l.startsWith('mistralai/')) return 700;
+    return 100;
+  }
+  return 100;
+}
+
 function isUsableOpenAiModelId(id) {
   const l = (id || '').toLowerCase();
   if (!l) return false;
-  return !/(whisper|tts|dall-e|embedding|moderation|babbage|davinci|realtime|audio|transcribe|sora|omni-moderation)/.test(l);
+  return !/(whisper|tts|dall-e|embedding|embed|rerank|moderation|guard|shield|babbage|davinci|realtime|audio|transcribe|sora|omni-moderation|parse|deplot|kosmos|nvclip|paligemma|vila|canary|parakeet|usd|riva|street|corrdiff|fourcastnet|diffdock|molmim|protein)/.test(l);
 }
 
 async function discoverOpenAICompatModels(cfg) {
@@ -2029,7 +2155,12 @@ async function discoverOpenAICompatModels(cfg) {
       .map(m => (typeof m === 'string' ? m : (m?.id || m?.name || '')))
       .filter(Boolean);
     const filtered = ids.filter(isUsableOpenAiModelId);
-    return [...new Set(filtered.length > 0 ? filtered : ids)].slice(0, 60);
+    const baseList = filtered.length > 0 ? filtered : ids;
+    const unique = [...new Set(baseList)];
+    if (cfg.providerId === 'nvidia') {
+      unique.sort((a, b) => rankOpenAiCompatModel(b, 'nvidia') - rankOpenAiCompatModel(a, 'nvidia'));
+    }
+    return unique.slice(0, 120);
   } catch (e) {
     return [];
   }
@@ -2083,21 +2214,43 @@ async function testProviderConnection(req) {
   }
 
   const models = await discoverOpenAICompatModels(cfg);
-  const testModel = cfg.model || models[0] || meta.defaultModel;
-  await callOpenAICompatSync({ ...cfg, model: testModel }, { promptText: 'Reply with OK.', history: [], maxTokens: 16 });
+  const candidates = [...new Set([
+    cfg.model,
+    ...models.slice(0, 6),
+    ...(meta.fallbackModels || []),
+    meta.defaultModel
+  ].filter(Boolean))];
+
+  let verifiedModel = null;
+  let lastErr = null;
+  for (const cand of candidates.slice(0, 5)) {
+    try {
+      await attemptOpenAICompatSyncOnce(cfg, cand, { promptText: 'Reply with OK.', history: [], maxTokens: 16 });
+      verifiedModel = cand;
+      break;
+    } catch (e) {
+      if (e.isFatalAuthError || e.isRateLimit) throw e;
+      lastErr = e;
+      if (!e.isModelUnavailable) break;
+    }
+  }
+  if (!verifiedModel) {
+    throw lastErr || new Error(`Could not verify ${cfg.label} model.`);
+  }
+
   const latencyMs = Date.now() - t0;
-  const allModels = [...new Set([testModel, ...models])].filter(Boolean);
+  const allModels = [...new Set([verifiedModel, ...models])].filter(Boolean);
 
   if (!req.skipGlobalSave) {
     const stored = await chrome.storage.local.get(['providerConfigs']);
     const nextConfigs = {
       ...(stored.providerConfigs || {}),
-      [providerId]: { apiKey: cfg.apiKey, baseUrl: cfg.baseUrl, model: testModel }
+      [providerId]: { apiKey: cfg.apiKey, baseUrl: cfg.baseUrl, model: verifiedModel }
     };
     await chrome.storage.local.set({ providerConfigs: nextConfigs });
   }
 
-  return { provider: providerId, verifiedModel: testModel, models: allModels, latencyMs, baseUrl: cfg.baseUrl };
+  return { provider: providerId, verifiedModel, models: allModels, latencyMs, baseUrl: cfg.baseUrl };
 }
 
 // Vision non-streaming handler (fallback when stream port unavailable)

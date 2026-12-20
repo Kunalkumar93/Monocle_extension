@@ -6,32 +6,17 @@
   <title>Monocle Side Panel</title>
   <link rel="stylesheet" href="sidepanel.css">
 </head>
-<body class="theme-horizon">
+<body class="theme-slate">
   <div class="app-container">
-    <!-- Vivid Multi-Layer Optical Prism Atmosphere Background -->
+    <!-- Clean Restrained Ambient Wash -->
     <div class="ambient-bg" aria-hidden="true">
       <div class="bg-canvas-wash"></div>
-      <div class="aurora-mesh"></div>
-      <div class="bg-prism-beams">
-        <div class="prism-beam prism-beam-1"></div>
-        <div class="prism-beam prism-beam-2"></div>
-      </div>
-      <div class="bg-lens-rings">
-        <div class="lens-ring lens-ring-1"></div>
-        <div class="lens-ring lens-ring-2"></div>
-        <div class="lens-ring lens-ring-3"></div>
-      </div>
-      <div class="aurora-orb aurora-orb-1"></div>
-      <div class="aurora-orb aurora-orb-2"></div>
-      <div class="aurora-orb aurora-orb-3"></div>
-      <div class="ambient-grid"></div>
     </div>
 
     <!-- Top Studio Header -->
     <header class="app-header">
       <div class="brand">
         <div class="brand-logo" aria-hidden="true">
-          <div class="brand-logo-ring"></div>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="11" cy="11" r="7"></circle>
             <path d="M21 21l-4.35-4.35"></path>
@@ -67,36 +52,32 @@
       </div>
     </header>
 
-    <!-- Visual Studio Theme Swatch Gallery -->
-    <div class="theme-gallery-popover" id="theme-gallery-popover" aria-label="Color Theme Gallery">
+    <!-- Clean Theme Picker Popover -->
+    <div class="theme-gallery-popover" id="theme-gallery-popover" aria-label="Color Theme Picker">
       <div class="theme-gallery-header">
-        <span>✨ Choose Atmosphere &amp; Color Theme</span>
-        <button type="button" class="theme-gallery-close" id="btn-close-theme-gallery" title="Close Theme Gallery">✕</button>
+        <span>Appearance &amp; Theme</span>
+        <button type="button" class="theme-gallery-close" id="btn-close-theme-gallery" title="Close Theme Picker">✕</button>
       </div>
       <div class="theme-swatch-grid">
-        <button type="button" class="theme-swatch-card active" data-theme="horizon">
-          <span class="swatch-preview swatch-horizon"></span>
-          <span class="swatch-name">Sunset Prism</span>
-        </button>
-        <button type="button" class="theme-swatch-card" data-theme="lagoon">
-          <span class="swatch-preview swatch-lagoon"></span>
-          <span class="swatch-name">Biolum Lagoon</span>
-        </button>
-        <button type="button" class="theme-swatch-card" data-theme="champagne">
-          <span class="swatch-preview swatch-champagne"></span>
-          <span class="swatch-name">Gold &amp; Noir</span>
-        </button>
-        <button type="button" class="theme-swatch-card" data-theme="matcha">
-          <span class="swatch-preview swatch-matcha"></span>
-          <span class="swatch-name">Matcha Copper</span>
-        </button>
-        <button type="button" class="theme-swatch-card" data-theme="crimson">
-          <span class="swatch-preview swatch-crimson"></span>
-          <span class="swatch-name">Kyoto Neon</span>
+        <button type="button" class="theme-swatch-card active" data-theme="slate">
+          <span class="swatch-preview swatch-slate"></span>
+          <span class="swatch-name">Dark Slate</span>
         </button>
         <button type="button" class="theme-swatch-card" data-theme="daylight">
           <span class="swatch-preview swatch-daylight"></span>
-          <span class="swatch-name">Opal Daylight</span>
+          <span class="swatch-name">Clean Paper</span>
+        </button>
+        <button type="button" class="theme-swatch-card" data-theme="midnight">
+          <span class="swatch-preview swatch-midnight"></span>
+          <span class="swatch-name">Midnight Navy</span>
+        </button>
+        <button type="button" class="theme-swatch-card" data-theme="sage">
+          <span class="swatch-preview swatch-sage"></span>
+          <span class="swatch-name">Pine Dark</span>
+        </button>
+        <button type="button" class="theme-swatch-card" data-theme="warm">
+          <span class="swatch-preview swatch-warm"></span>
+          <span class="swatch-name">Espresso</span>
         </button>
       </div>
     </div>
@@ -259,8 +240,6 @@
           <!-- Studio Command Center Welcome Showcase -->
           <div class="welcome-hero" id="welcome-hero">
             <div class="welcome-crest" aria-hidden="true">
-              <div class="crest-ring crest-ring-outer"></div>
-              <div class="crest-ring crest-ring-inner"></div>
               <div class="welcome-orb">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
                   <circle cx="11" cy="11" r="7"></circle>
@@ -489,12 +468,11 @@
             <div class="setting-group">
               <label class="setting-title">Visual Theme</label>
               <select id="select-ui-theme" class="custom-select">
-                <option value="horizon">🌅 Sunset Prism</option>
-                <option value="lagoon">🌊 Bioluminescent Lagoon</option>
-                <option value="champagne">🥂 Gold &amp; Noir</option>
-                <option value="matcha">🎋 Matcha Moss &amp; Copper</option>
-                <option value="crimson">⛩️ Kyoto Neon Noir</option>
-                <option value="daylight">🤍 Opal Silk Daylight</option>
+                <option value="slate">🌑 Clean Dark Slate</option>
+                <option value="daylight">☀️ Clean Paper Light</option>
+                <option value="midnight">🌌 Midnight Navy</option>
+                <option value="sage">🌲 Pine Dark</option>
+                <option value="warm">☕ Warm Espresso</option>
               </select>
             </div>
           </div>
