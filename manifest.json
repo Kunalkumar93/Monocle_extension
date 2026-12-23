@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Monocle - In-Tab Reading Companion & Side Panel",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Read any article without leaving the tab. Instant in-page explanations + docked side-panel with ChatGPT, Claude, Gemini, Perplexity, & Custom apps.",
   "permissions": [
     "sidePanel",
